@@ -43,8 +43,12 @@ self.addEventListener('push', event => {
     if(isCheck && /^[a-f0-9]{64}$/.test(data.check_id) && /^[A-Za-z0-9_-]{43}$/.test(data.receipt_token)) {
       // No login token or arbitrary URL. One narrow, short-lived capability,
       // delivered encrypted to this device. No endpoint/user content is sent.
+      // Older browsers lack AbortSignal.timeout; the page's polyfill never reaches this worker.
+      let signal;
+      if (typeof AbortSignal.timeout === 'function') signal = AbortSignal.timeout(8000);
+      else { const controller = new AbortController(); setTimeout(() => controller.abort(), 8000); signal = controller.signal; }
       try {await fetch('/api/push/checks/receipt',{method:'POST',credentials:'omit',redirect:'error',cache:'no-store',
-        headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(8000),
+        headers:{'Content-Type':'application/json'},signal,
         body:JSON.stringify({check_id:data.check_id,token:data.receipt_token,had_open_window:hadOpenWindow})});} catch {}
     }
   })());
