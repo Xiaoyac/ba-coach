@@ -22,6 +22,14 @@ export const viewport: Viewport = {
  */
 const themeScript = `try{var ids=${JSON.stringify(THEMES.map(theme => theme.id))};var theme=localStorage.getItem(${JSON.stringify(THEME_KEY)});if(!ids.includes(theme))theme=${JSON.stringify(DEFAULT_THEME)};ids.forEach(function(id){document.documentElement.classList.toggle('theme-'+id,id===theme)});var meta=document.querySelector('meta[name="theme-color"]');if(meta)meta.setAttribute('content',${JSON.stringify(THEME_META_COLOR)}[theme])}catch(e){}`;
 
+/**
+ * Older phone browsers (e.g. in-app browsers on an older Chromium) lack
+ * AbortSignal.any (Chrome 116 / Safari 17.4) and AbortSignal.timeout
+ * (Chrome 103 / Safari 16). Fill both in before React hydrates, since every
+ * caller runs from effects or event handlers after hydration.
+ */
+const abortSignalPolyfill = `try{var S=window.AbortSignal,C=window.AbortController;if(S&&C){var abortWith=function(c,r){try{c.abort(r)}catch(e){c.abort()}};if(typeof S.timeout!=='function'){S.timeout=function(ms){var c=new C();setTimeout(function(){var r;try{r=new DOMException('signal timed out','TimeoutError')}catch(e){}abortWith(c,r)},ms);return c.signal}}if(typeof S.any!=='function'){S.any=function(signals){var c=new C(),list=Array.prototype.slice.call(signals);for(var i=0;i<list.length;i++){if(list[i].aborted){abortWith(c,list[i].reason);return c.signal}}list.forEach(function(s){s.addEventListener('abort',function(){if(!c.signal.aborted)abortWith(c,s.reason)},{once:true})});return c.signal}}}}catch(e){}`;
+
 export default function RootLayout({
   children,
 }: {
@@ -37,6 +45,7 @@ export default function RootLayout({
           suppress the warning here rather than let it surface as a visible
           error to every user who happens to have that extension installed. */}
       <body suppressHydrationWarning>
+        <script dangerouslySetInnerHTML={{ __html: abortSignalPolyfill }} />
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
         {children}
       </body>
