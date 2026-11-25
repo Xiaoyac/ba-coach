@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useClaudeStyle, useParticipantStyle } from "@/lib/useParticipantStyle";
+import { useClaudeStyle } from "@/lib/useParticipantStyle";
 import type { ChatMessage, RoutingMeta } from "@/lib/api";
 import { type ConversationReplyEffort } from "@/lib/conversations";
 import MessageRow from "@/components/MessageRow";
@@ -146,7 +146,6 @@ export default function Chat({
   recoveringSend?: boolean;
   onDismissFailedSend?: (id: string) => void;
 }) {
-  const participant = useParticipantStyle();
   const claude = useClaudeStyle();
   const followLatest = useRef(true);
   const [showLatest, setShowLatest] = useState(false);
@@ -191,13 +190,13 @@ export default function Chat({
     const el = logRef.current;
     if (!el) return;
     if (followLatest.current) el.scrollTop = el.scrollHeight;
-  }, [messages, replyWaiting, replyComplete, participant]);
+  }, [messages, replyWaiting, replyComplete]);
 
   useLayoutEffect(() => {
     followLatest.current = true; setShowLatest(false);
     const log = logRef.current;
     if (log) log.scrollTop = log.scrollHeight;
-  }, [sessionId, participant, loading]);
+  }, [sessionId, loading]);
 
   useEffect(() => {
     if (!logRef.current || typeof ResizeObserver === "undefined") return;
@@ -208,7 +207,7 @@ export default function Chat({
     observer.observe(logRef.current);
     if (logContentRef.current) observer.observe(logContentRef.current);
     return () => observer.disconnect();
-  }, [participant, loading]);
+  }, [loading]);
 
   // Close the account menu on any outside click. Registered only while it is
   // open, so the app isn't carrying a document-level listener for a popup that
@@ -273,7 +272,7 @@ export default function Chat({
     //
     <div ref={workspaceRef} style={{ maxHeight: viewportHeight }} className="workspace-card relative z-10 flex h-full min-h-0 w-full flex-col overflow-clip">
       {compactHeader && <div className="flex shrink-0 items-center pr-2"><button type="button" aria-expanded={headerExpanded} aria-controls="chat-header-tools" onClick={() => setHeaderExpanded(value => !value)} className="flex min-h-9 min-w-0 flex-1 items-center justify-between gap-2 px-4 text-xs text-ink-muted hover:bg-raised sm:px-6">
-        <span>{participant ? "对话工具" : "专心聊，目标、记录和档案都在这里"}</span><span className="flex items-center gap-1 whitespace-nowrap">{headerExpanded ? "收起" : "展开"}<ChevronDownMark className={`h-3.5 w-3.5 transition-transform ${headerExpanded ? "rotate-180" : ""}`} /></span>
+        <span>专心聊，目标、记录和档案都在这里</span><span className="flex items-center gap-1 whitespace-nowrap">{headerExpanded ? "收起" : "展开"}<ChevronDownMark className={`h-3.5 w-3.5 transition-transform ${headerExpanded ? "rotate-180" : ""}`} /></span>
       </button>{accountRole === "admin" && <ExecutionDrawer sessionId={sessionId} busy={busy} />}{goalShortcut}</div>}
       <header id="chat-header-tools" hidden={compactHeader && !headerExpanded} className={`workspace-card-header default-style:relative default-style:z-20 default-style:min-h-[76px] default-style:shrink-0 default-style:flex-wrap default-style:items-center default-style:gap-x-2 default-style:gap-y-1 default-style:px-3 default-style:py-3 default-style:sm:gap-4 default-style:sm:px-6 simple:relative simple:z-20 simple:min-h-[76px] simple:shrink-0 simple:flex-wrap simple:items-center simple:gap-x-2 simple:gap-y-1 simple:px-3 simple:py-3 simple:sm:gap-4 simple:sm:px-6 ${compactHeader && !headerExpanded ? "default-style:hidden simple:hidden" : "default-style:flex simple:flex"}`}>
         {accountRole === "admin" && <button
@@ -500,7 +499,7 @@ export default function Chat({
             const nearBottom = log.scrollHeight - log.clientHeight - log.scrollTop < 64;
             followLatest.current = nearBottom; setShowLatest(!nearBottom);
           }}
-          className="participant-chat-log zen-scroll min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-8 sm:py-6"
+          className="zen-scroll min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-8 sm:py-6"
         ><div ref={logContentRef} className="space-y-5">
           {accountRole === "admin" && messages.length === 0 && routing.routed_by === "admin_sandbox" && (
             <div className="default-style:mx-auto default-style:mt-[12vh] default-style:flex default-style:max-w-md default-style:flex-col default-style:items-center default-style:rounded-3xl default-style:border default-style:border-accent-edge default-style:bg-accent-wash default-style:px-6 default-style:py-7 default-style:text-center simple:mx-auto simple:mt-[12vh] simple:flex simple:max-w-md simple:flex-col simple:items-center simple:rounded-2xl simple:border simple:border-accent-edge simple:bg-accent-wash simple:px-6 simple:py-7 simple:text-center">
@@ -588,7 +587,7 @@ export default function Chat({
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) handleSubmit(e);
             }}
-            placeholder={loading ? "正在加载对话…" : participant ? "输入消息" : "慢慢说…"}
+            placeholder={loading ? "正在加载对话…" : "慢慢说…"}
             rows={1}
             disabled={loading}
             aria-label="Message"

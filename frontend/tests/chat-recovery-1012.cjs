@@ -20,7 +20,7 @@ const React=require('react'),{renderToStaticMarkup}=require('react-dom/server');
 const chatFile=path.resolve(__dirname,'../components/Chat.tsx');
 const stub=()=>null;
 const component={exports:{},require(n){
- if(n==='@/lib/useParticipantStyle')return {useParticipantStyle:()=>false};
+ if(n==='@/lib/useParticipantStyle')return {useClaudeStyle:()=>false};
  if(n==='@/lib/chatRecovery')return r;
  if(n.startsWith('@/'))return new Proxy({__esModule:true,default:stub},{get:(t,k)=>k in t?t[k]:stub});
  return require(n);

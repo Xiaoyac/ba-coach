@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useParticipantStyle } from "@/lib/useParticipantStyle";
 import BirthYearInput from "@/components/BirthYearInput";
 import {
   ACTIVITY_ENVIRONMENT,
@@ -46,7 +45,6 @@ export default function ProfileModal({
   onSaved?: () => void;
   embedded?: boolean;
 }) {
-  const participant = useParticipantStyle();
   const [profile, setProfile] = useState<Profile | null>(null);
   const [draft, setDraft] = useState<ProfilePatch>({});
   const [loading, setLoading] = useState(true);
@@ -218,7 +216,7 @@ export default function ProfileModal({
 
         <h2 className={embedded ? "text-xl font-semibold text-ink" : "text-[0.95rem] text-ink"}>我的档案</h2>
         <p className="mt-1.5 mb-5 text-[0.72rem] leading-relaxed text-ink-faint">
-              {participant ? "AI 教练会参考已保存的资料，修改后从下一次回复生效。仅保存出生年份，不保存月份和日期；年龄按年份估算。" : "教练会参考这些资料。仅保存出生年份，不保存月份和日期；年龄按年份估算。改完点保存，下一句话就会按新的来。"}
+              教练会参考这些资料。仅保存出生年份，不保存月份和日期；年龄按年份估算。改完点保存，下一句话就会按新的来。
         </p>
 
         {loading ? (
@@ -346,7 +344,7 @@ export default function ProfileModal({
 
             <Section
               title="安全边界"
-              hint={participant ? "记录活动时需要注意的身体状况或限制，供 AI 教练参考。" : "教练建议任何活动前都必须先看这两项，绝不会给出与之冲突的建议。"}
+              hint="教练建议任何活动前都必须先看这两项，绝不会给出与之冲突的建议。"
             >
               <Field label="身体状况">
                 <Multi
@@ -355,7 +353,7 @@ export default function ProfileModal({
                   onToggle={(v) => toggle("physical_condition", v)}
                 />
               </Field>
-              <Field label={participant ? "活动限制" : "有什么是你做不了的"}>
+              <Field label="有什么是你做不了的">
                 <Multi
                   options={BEHAVIOR_TABOO}
                   selected={(value("behavior_taboo") as string[]) ?? []}
@@ -365,22 +363,20 @@ export default function ProfileModal({
             </Section>
 
             <Section title="话题偏好">
-              {participant ? <details className="participant-topic-options"><summary>话题偏好（选填）{((value("content_taboo") as string[]) ?? []).length > 0 ? " · 已设置" : ""}</summary>
-                <Field label="希望 AI 教练避免主动提起的话题"><Multi options={CONTENT_TABOO} selected={(value("content_taboo") as string[]) ?? []} onToggle={v => toggle("content_taboo", v)} /></Field>
-              </details> : <Field label="不想聊的话题" hint="选了之后我不会主动提起">
+              <Field label="不想聊的话题" hint="选了之后我不会主动提起">
                 <Multi
                   options={CONTENT_TABOO}
                   selected={(value("content_taboo") as string[]) ?? []}
                   onToggle={(v) => toggle("content_taboo", v)}
                 />
-              </Field>}
+              </Field>
             </Section>
 
             <Section
               title="身边的人"
-              hint={participant ? "选填。可以记录你愿意邀请一起参与活动的人。" : "需要有人一起的活动会优先考虑 ta 们；没有填就不会假设你有人可以一起。"}
+              hint="需要有人一起的活动会优先考虑 ta 们；没有填就不会假设你有人可以一起。"
             >
-              <Field label={participant ? "是否添加活动伙伴" : "有可以支持你的人吗"}>
+              <Field label="有可以支持你的人吗">
                 <Choices
                   options={["有", "暂时没有"] as const}
                   selected={
@@ -491,10 +487,6 @@ function Section({
   hint?: string;
   children: React.ReactNode;
 }) {
-  const participant = useParticipantStyle();
-  if (participant) return <details className="participant-profile-group" open={title === "基本信息" || title === "安全边界" ? true : undefined}>
-    <summary>{title}</summary><div className="participant-profile-body">{hint && <p className="mb-3 text-xs leading-6 text-ink-muted">{hint}</p>}{children}</div>
-  </details>;
   return (
     <section className="default-style:mb-6 default-style:border-t default-style:border-line default-style:pt-4 default-style:first:border-t-0 default-style:first:pt-0 simple:mb-8 simple:pt-6 simple:first:pt-0">
       <h3 className="default-style:text-[0.82rem] default-style:text-ink simple:text-sm simple:font-medium simple:text-ink">{title}</h3>

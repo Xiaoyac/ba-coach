@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { useParticipantStyle } from "@/lib/useParticipantStyle";
 import { fetchGoalCard, submitGoalCard, redisplayGoalCard, goalCardFieldLabels, goalCardFieldValue, goalCardKind,
   canConfirmCard, type GoalCardConfirmationResult, type FormulationCard, type GoalCardFields } from "@/lib/goal-card";
 
@@ -32,10 +31,6 @@ function storageRemove(key: string): void { try { sessionStorage.removeItem(key)
 
 export default function GoalFormulationPanel({sessionId, accountKey, module, busy, loading, refreshKey, onSend, onOpenGoals, onUpdated, viewOpen, onCloseView, composerFocused = false, confirmationResult}: Props) {
   const isM2 = /^module[_-]?2$/i.test(module ?? "");
-  const participant = useParticipantStyle();
-  const participantRef = useRef(participant); participantRef.current = participant;
-  const dragStart = useRef<number | null>(null);
-  const dragged = useRef(false);
   const [card, setCard] = useState<FormulationCard | null>(null);
   const [draft, setDraft] = useState<Draft>(() => draftOf({}));
   const [expanded, setExpanded] = useState(false);
@@ -145,7 +140,7 @@ export default function GoalFormulationPanel({sessionId, accountKey, module, bus
         }
         const seenKey = `${originalPrefix}:seen:${next.id}`;
         if (isM2 && next.phase === "formulating" && !seen.current.has(seenKey) && !storageGet(seenKey)) {
-          seen.current.add(seenKey); storageSet(seenKey, "1"); setExpanded(!participantRef.current);
+          seen.current.add(seenKey); storageSet(seenKey, "1"); setExpanded(true);
         }
         if (next.phase === "confirmed" && (changedCard || previous?.phase !== "confirmed")) {
           setExpanded(false);
@@ -281,15 +276,15 @@ export default function GoalFormulationPanel({sessionId, accountKey, module, bus
     onHistory={() => { onCloseView(); onOpenGoals(); }}
     onResume={isM2 && card?.phase === "paused" && !lock ? () => { onCloseView(); void resume(); } : undefined} /> : null;
   if (!showInline) return viewer;
-  return <>{viewer}<section aria-label="目标卡快捷入口" className={`participant-goal-drawer zen-scroll default-style:min-h-0 default-style:max-h-[40%] default-style:shrink default-style:overflow-y-auto default-style:border-b default-style:border-line default-style:px-4 default-style:py-2 default-style:sm:px-8 simple:min-h-0 simple:max-h-[40%] simple:shrink simple:overflow-y-auto simple:px-4 simple:py-2 simple:sm:px-8 ${isM2 && enabled ? "default-style:bg-accent-wash/65 simple:bg-accent-wash/65" : "default-style:bg-sheet simple:bg-sheet"}`}>
+  return <>{viewer}<section aria-label="目标卡快捷入口" className={`zen-scroll default-style:min-h-0 default-style:max-h-[40%] default-style:shrink default-style:overflow-y-auto default-style:border-b default-style:border-line default-style:px-4 default-style:py-2 default-style:sm:px-8 simple:min-h-0 simple:max-h-[40%] simple:shrink simple:overflow-y-auto simple:px-4 simple:py-2 simple:sm:px-8 ${isM2 && enabled ? "default-style:bg-accent-wash/65 simple:bg-accent-wash/65" : "default-style:bg-sheet simple:bg-sheet"}`}>
     <div className="mx-auto max-w-[58rem]">
       <div className="flex min-h-10 items-center justify-between gap-3">
         <div className="min-w-0 flex-1">
           <p className="text-sm font-medium text-ink">{card ? `${kind}卡` : "我的目标"}{card && !["formulating", "discussing"].includes(card.phase) && <span className="ml-2 text-xs font-normal text-ink-muted">{phaseLabel}</span>}</p>
-          {!participant && !card && isM2 && enabled && <p className="mt-1 text-xs leading-5 text-ink-muted">先聊聊你的想法，开始制定目标时，卡片会在这里展开。</p>}
+          {!card && isM2 && enabled && <p className="mt-1 text-xs leading-5 text-ink-muted">先聊聊你的想法，开始制定目标时，卡片会在这里展开。</p>}
           {card && !expanded && <p className="mt-1 truncate text-xs text-ink-muted">{card.fields.activity_content || "想做什么、怎么安排，可以想到多少先填多少。"}</p>}
         </div>
-        {card && !participant && <button type="button" onClick={() => setExpanded(value => !value)} aria-expanded={expanded} aria-controls="goal-card-editor" className="min-h-10 shrink-0 rounded-xl px-3 text-sm font-medium text-accent-ink hover:bg-raised">{expanded ? "收起" : editable ? dirty ? "继续填写" : "打开卡片" : "查看卡片"}</button>}
+        {card && <button type="button" onClick={() => setExpanded(value => !value)} aria-expanded={expanded} aria-controls="goal-card-editor" className="min-h-10 shrink-0 rounded-xl px-3 text-sm font-medium text-accent-ink hover:bg-raised">{expanded ? "收起" : editable ? dirty ? "继续填写" : "打开卡片" : "查看卡片"}</button>}
         <button type="button" onClick={onOpenGoals} aria-haspopup="dialog" className="default-style:min-h-10 default-style:shrink-0 default-style:rounded-xl default-style:border default-style:border-line default-style:px-3 default-style:text-xs default-style:text-ink-muted default-style:hover:bg-raised simple:min-h-10 simple:shrink-0 simple:rounded-xl simple:px-3 simple:text-xs simple:text-ink-muted simple:hover:bg-raised">{card ? "我的目标 ↗" : "查看全部 ↗"}</button>
       </div>
       {(error || readError) && <p role="alert" className="mt-2 text-xs leading-5 text-alert-ink">{error || readError} <button type="button" disabled={saving} onClick={() => setRetry(value => value + 1)} className="min-h-8 px-2 underline underline-offset-4">重试读取</button>{dirty && "未提交的填写仍保留。"}</p>}
@@ -298,7 +293,7 @@ export default function GoalFormulationPanel({sessionId, accountKey, module, bus
       {card?.phase === "confirmed" && dirty && <p className="mt-1 text-xs leading-5 text-ink-muted">本次保存不包含你尚未提交的填写；这些内容仍保留在下方卡片中。</p>}
       {card && expanded && <div id="goal-card-editor" className="zen-scroll default-style:mt-3 default-style:max-h-[min(35dvh,420px)] default-style:overflow-y-auto default-style:rounded-2xl default-style:border default-style:border-accent-edge default-style:bg-panel default-style:p-4 default-style:sm:p-5 simple:mt-3 simple:max-h-[min(35dvh,420px)] simple:overflow-y-auto simple:rounded-2xl simple:bg-panel simple:p-4 simple:sm:p-5">
         {editable ? <form onSubmit={event => void submit(event)}>
-          <div className="mb-4"><h3 className="text-base font-semibold">{participant ? "编辑目标草稿" : "先写下你想到的"}</h3><p className="mt-1 text-xs leading-5 text-ink-muted">填完后一起讨论，可以与教练再调整。</p></div>
+          <div className="mb-4"><h3 className="text-base font-semibold">先写下你想到的</h3><p className="mt-1 text-xs leading-5 text-ink-muted">填完后一起讨论，可以与教练再调整。</p></div>
           <div className="grid gap-4 sm:grid-cols-2">
             {fieldKeys.map(key => <label key={key} className={`block min-w-0 ${key === "activity_content" ? "sm:col-span-2" : ""}`}>
               <span className="mb-1.5 block text-xs font-medium text-ink-muted">{goalCardFieldLabels[key]}{key === "difficulty_rating" ? "（0～10，可不填）" : ""}</span>
@@ -319,22 +314,6 @@ export default function GoalFormulationPanel({sessionId, accountKey, module, bus
       </div>}
       {card && !["confirmed","paused"].includes(card.phase) && (expanded || card.phase === "ready") && <button type="button" disabled={lock} onClick={() => void sendChoice("pause")} className="mt-1 min-h-9 px-1 text-xs text-ink-muted underline decoration-line-strong underline-offset-4 disabled:opacity-50">暂不继续细化，保留草稿</button>}
     </div>
-    {participant && card && <button type="button" className="participant-drawer-handle"
-      aria-expanded={expanded} aria-controls={expanded ? "goal-card-editor" : undefined}
-      aria-label={expanded ? "收起目标卡" : "展开目标卡"}
-      onClick={() => { if (dragged.current) { dragged.current = false; return; } setExpanded(value => !value); }}
-      onPointerDown={event => { dragStart.current = event.clientY; dragged.current = false; event.currentTarget.setPointerCapture(event.pointerId); }}
-      onPointerUp={event => {
-        if (dragStart.current !== null) {
-          const delta = event.clientY - dragStart.current;
-          if (Math.abs(delta) >= 24) { dragged.current = true; setExpanded(delta > 0); }
-        }
-        dragStart.current = null;
-      }}
-      onPointerCancel={() => { dragStart.current = null; dragged.current = false; }}
-      onKeyDown={event => { if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); setExpanded(event.key === "ArrowDown"); } }}>
-      {expanded ? "收起目标卡" : card.phase === "ready" ? "查看待确认安排" : "展开目标卡"}
-    </button>}
   </section></>;
 }
 

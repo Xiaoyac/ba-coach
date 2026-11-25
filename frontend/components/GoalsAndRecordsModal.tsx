@@ -1,6 +1,5 @@
 "use client";
 
-import { useParticipantStyle } from "@/lib/useParticipantStyle";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { GoalCardFields } from "@/lib/goal-card";
 import GoalOverview from "@/components/GoalOverview";
@@ -27,7 +26,6 @@ export default function GoalsAndRecordsModal({ initialTab = "goals", initialReco
   onClose: () => void;
   onOpenReminders: () => void;
 }) {
-  const participant = useParticipantStyle();
   const dialog = useRef<HTMLDialogElement>(null);
   const [tab, setTab] = useState<Tab>(initialTab);
   const [visited, setVisited] = useState<Record<Tab, boolean>>({ goals: true, record: initialTab === "record", measure: initialTab === "measure" });
@@ -61,7 +59,7 @@ export default function GoalsAndRecordsModal({ initialTab = "goals", initialReco
     <div className="flex h-full min-h-0 flex-col">
       <header className="default-style:shrink-0 default-style:border-b default-style:border-line default-style:px-5 default-style:pb-3 default-style:pt-4 default-style:sm:px-7 simple:shrink-0 simple:px-5 simple:pb-3 simple:pt-4 simple:sm:px-7">
         <div className="flex items-center justify-between gap-3">
-          <h2 id="goals-records-title" className="text-lg font-semibold">{participant ? "活动计划与记录" : "目标与记录"}</h2>
+          <h2 id="goals-records-title" className="text-lg font-semibold">目标与记录</h2>
           <button type="button" disabled={draft.busy} onClick={() => requestClose()} aria-label="关闭目标与记录" className="grid size-11 place-items-center rounded-full text-xl text-ink-muted hover:bg-raised disabled:opacity-40">×</button>
         </div>
         <div role="tablist" aria-label="目标与记录导航" className="default-style:mt-1 default-style:flex default-style:gap-2 simple:mt-1 simple:flex simple:gap-4">
@@ -81,7 +79,7 @@ export default function GoalsAndRecordsModal({ initialTab = "goals", initialReco
       </div>}
       <section id="workspace-goals-panel" role="tabpanel" aria-labelledby="workspace-goals-tab" hidden={tab !== 'goals'} className="min-h-0 flex-1">
         <div className="flex h-full min-h-0 flex-col">
-          <div className="default-style:flex default-style:shrink-0 default-style:flex-wrap default-style:items-center default-style:justify-between default-style:gap-1 default-style:border-b default-style:border-line default-style:px-5 default-style:py-2 default-style:text-xs default-style:text-ink-muted default-style:sm:px-7 simple:flex simple:shrink-0 simple:flex-wrap simple:items-center simple:justify-between simple:gap-1 simple:px-5 simple:py-2 simple:text-xs simple:text-ink-muted simple:sm:px-7"><span>{participant ? "查看已保存的活动安排" : "在这里查看计划与执行；设置和确认目标仍在对话中完成。"}</span><button type="button" onClick={() => requestClose()} className="min-h-11 px-2 text-accent-ink">返回对话讨论目标</button></div>
+          <div className="default-style:flex default-style:shrink-0 default-style:flex-wrap default-style:items-center default-style:justify-between default-style:gap-1 default-style:border-b default-style:border-line default-style:px-5 default-style:py-2 default-style:text-xs default-style:text-ink-muted default-style:sm:px-7 simple:flex simple:shrink-0 simple:flex-wrap simple:items-center simple:justify-between simple:gap-1 simple:px-5 simple:py-2 simple:text-xs simple:text-ink-muted simple:sm:px-7"><span>在这里查看计划与执行；设置和确认目标仍在对话中完成。</span><button type="button" onClick={() => requestClose()} className="min-h-11 px-2 text-accent-ink">返回对话讨论目标</button></div>
           <div className="min-h-0 flex-1"><GoalOverview busy={busy} onReuse={onReuse ? fields => requestClose(() => onReuse(fields)) : undefined} embedded open initialKind={initialGoalKind} sessionId={sessionId} refreshKey={refreshKey} onClose={() => requestClose()} onOpenReminders={() => requestClose(() => { onClose(); onOpenReminders(); })} /></div>
         </div>
       </section>

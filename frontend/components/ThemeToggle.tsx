@@ -2,7 +2,6 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { useParticipantStyle } from "@/lib/useParticipantStyle";
 import { SunMark } from "@/components/icons";
 import { DEFAULT_THEME, THEME_KEY, THEME_META_COLOR, THEMES, isTheme, type Theme } from "@/lib/theme";
 
@@ -14,9 +13,7 @@ function applyTheme(theme: Theme) {
 }
 
 export default function ThemeToggle({ inline = false, embedded = false }: { inline?: boolean; embedded?: boolean }) {
-  const participant = useParticipantStyle();
-  const names: Record<Theme, string> = { warm: "暖白", porcelain: "青白", github: "深灰", dark: "深蓝" };
-  const displayName = (option: typeof THEMES[number]) => participant ? names[option.id] : option.name;
+  const displayName = (option: typeof THEMES[number]) => option.name;
   const [theme, setTheme] = useState<Theme>(DEFAULT_THEME);
   const [position, setPosition] = useState<{ left: number; top?: number; bottom?: number } | null>(null);
   const button = useRef<HTMLButtonElement>(null);

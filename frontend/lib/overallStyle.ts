@@ -1,7 +1,8 @@
 import { DEFAULT_THEME, THEMES, THEME_META_COLOR } from "@/lib/theme";
 
-export type OverallStyle = "default" | "simple" | "participant-1" | "claude";
-const LAYERED: readonly OverallStyle[] = ["simple", "participant-1", "claude"];
+export type OverallStyle = "default" | "simple" | "claude";
+// A stored "participant-1" (removed style) is not layered, so it restores as default.
+const LAYERED: readonly OverallStyle[] = ["simple", "claude"];
 const isLayered = (value: unknown): value is OverallStyle => LAYERED.includes(value as OverallStyle);
 type StyleAccount = { profile_uuid: string; role: string } | null;
 export const STYLE_KEY_PREFIX = "bacoach-overall-style:";
@@ -20,7 +21,6 @@ function apply(style: OverallStyle) {
   active = style;
   if (typeof document !== "undefined") {
     document.documentElement.classList.toggle("style-simple", style !== "default");
-    document.documentElement.classList.toggle("style-participant-1", style === "participant-1");
     document.documentElement.classList.toggle("style-claude", style === "claude");
     const theme = THEMES.find(item => document.documentElement.classList.contains(`theme-${item.id}`))?.id ?? DEFAULT_THEME;
     document.querySelector('meta[name="theme-color"]')?.setAttribute("content",

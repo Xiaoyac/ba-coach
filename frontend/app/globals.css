@@ -1,7 +1,6 @@
 /* Default layout: production baseline 20261010T070658Z, scoped without changing declarations. */
 @import "tailwindcss";
 @import "./style-simple.css";
-@import "./style-participant-1.css";
 @import "./style-claude.css";
 @import "./settings.css";
 @import "./contrast.css";

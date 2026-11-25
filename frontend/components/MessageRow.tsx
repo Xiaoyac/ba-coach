@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { useClaudeStyle, useParticipantStyle } from "@/lib/useParticipantStyle";
+import { useClaudeStyle } from "@/lib/useParticipantStyle";
 import { useStreamingText } from "@/lib/useStreamingText";
 import { markBodyPainted, responseTiming } from "@/lib/responseTiming";
 import type { ChatMessage } from "@/lib/api";
@@ -33,7 +33,6 @@ export default function MessageRow({
   knowledgeSource?: KnowledgeReferenceSource;
   showDiagnostics?: boolean;
 }) {
-  const participant = useParticipantStyle();
   const isUser = message.role === "user";
   const leadPending = !isUser && pending && message.stream_phase === "lead";
   const presentation = useStreamingText(message.content, !isUser && pending,
@@ -119,7 +118,6 @@ export default function MessageRow({
         }`}
       >
         <div className="min-w-0">
-        {participant && !isUser && <p className="participant-message-author">AI 教练</p>}
         {message.content && <div
           data-message-bubble={message.role}
           className={`min-w-0 max-w-[42rem] px-4 py-3 text-[0.95rem] leading-[1.85] tracking-[0.01em] break-words whitespace-pre-wrap sm:px-5 ${
@@ -129,7 +127,7 @@ export default function MessageRow({
           }`}
         >
           {message.role === "assistant" ? <div ref={replyElement} aria-busy={pending || presentation.revealing} data-streaming-reply>
-            <MessageMarkdown text={presentation.text} tables={participant} animated={presentation.animated}
+            <MessageMarkdown text={presentation.text} animated={presentation.animated}
               trailing={leadPending ? <span data-lead-cursor role="status" aria-label="正文正在生成"
                 className="reply-lead-cursor" /> : undefined} />
           </div> : message.content}
@@ -221,7 +219,6 @@ function Avatar({ isUser }: { isUser: boolean }) {
 }
 
 function TypingDots({ hasReasoning = false, hasContent = false, startedAt }: { hasReasoning?: boolean; hasContent?: boolean; startedAt?: number }) {
-  const participant = useParticipantStyle();
   const claude = useClaudeStyle();
   const [seconds, setSeconds] = useState(() => startedAt ? Math.max(0, Math.floor((Date.now() - startedAt) / 1000)) : 0);
   useEffect(() => {
@@ -230,7 +227,7 @@ function TypingDots({ hasReasoning = false, hasContent = false, startedAt }: { h
     return () => window.clearInterval(timer);
   }, [startedAt]);
   return (
-    <span data-generation-status className="flex min-w-0 items-start gap-2 px-1 py-2" role="status" aria-label={participant ? "回复状态" : "Thinking"}>
+    <span data-generation-status className="flex min-w-0 items-start gap-2 px-1 py-2" role="status" aria-label="Thinking">
       <span aria-hidden="true" className="mt-1.5 flex shrink-0 items-center gap-1.5">
         {[0, 1, 2].map((i) => (
           <span
@@ -240,7 +237,7 @@ function TypingDots({ hasReasoning = false, hasContent = false, startedAt }: { h
           />
         ))}
       </span>
-      <span className="text-xs leading-relaxed text-ink-faint">{claude ? (seconds >= 20 ? `这条回复写得久一些（${seconds} 秒），不用重新发送` : hasContent ? "教练正在回复…" : "教练在想怎么回复…") : participant ? `${hasContent ? "正在回复" : "正在准备回复"}${seconds >= 10 ? ` · 已等待 ${seconds} 秒` : "…"}` : seconds >= 20 ? `仍在生成，已等待 ${seconds} 秒；请勿重复提交` : hasContent ? "正在生成回复" : hasReasoning ? "正在深度思考" : "正在准备回复"}</span>
+      <span className="text-xs leading-relaxed text-ink-faint">{claude ? (seconds >= 20 ? `这条回复写得久一些（${seconds} 秒），不用重新发送` : hasContent ? "教练正在回复…" : "教练在想怎么回复…") : seconds >= 20 ? `仍在生成，已等待 ${seconds} 秒；请勿重复提交` : hasContent ? "正在生成回复" : hasReasoning ? "正在深度思考" : "正在准备回复"}</span>
     </span>
   );
 }
