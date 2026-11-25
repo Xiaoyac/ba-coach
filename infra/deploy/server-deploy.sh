@@ -92,6 +92,30 @@ runuser -u bacoach -- env \
   --disable-pip-version-check --no-cache-dir \
   -r "$release_dir/backend/requirements.txt"
 
+# A release without backend/.env runs on code defaults, which silently turns
+# the PA goal card off (this happened 2026-11-18 20:10 to 11-19 17:41). Load the
+# release's real settings the way the service does and refuse to switch if the
+# card feature is off. Set ALLOW_GOAL_CARD_UI_DISABLED=1 to turn it off on purpose.
+check_card_settings() {
+  local backend="$1"
+  if [[ "${ALLOW_GOAL_CARD_UI_DISABLED:-}" == "1" ]]; then
+    echo "goal card settings check skipped (ALLOW_GOAL_CARD_UI_DISABLED=1)"
+    return 0
+  fi
+  [[ -e "$backend/.env" ]] || { echo "release has no backend/.env; the PA goal card would be off" >&2; return 1; }
+  (
+    set -a
+    source <(sed 's/\r$//' /etc/bacoach/backend.env)
+    if [[ -f /etc/bacoach/workbench-safety.env ]]; then source /etc/bacoach/workbench-safety.env; fi
+    set +a
+    cd "$backend"
+    .venv/bin/python -c 'from app.config import get_settings
+assert get_settings().goal_card_ui_enabled, "GOAL_CARD_UI_ENABLED is off for this release"
+print("goal card UI enabled for this release")'
+  )
+}
+check_card_settings "$release_dir/backend"
+
 echo "installing and building frontend"
 runuser -u bacoach -- bash -lc "cd '$release_dir/frontend' && NPM_CONFIG_REGISTRY=https://registry.npmmirror.com /usr/local/bin/npm ci && NEXT_TELEMETRY_DISABLED=1 /usr/local/bin/npm run build && NPM_CONFIG_REGISTRY=https://registry.npmmirror.com /usr/local/bin/npm prune --omit=dev"
 
