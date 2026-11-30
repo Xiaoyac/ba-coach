@@ -29,6 +29,15 @@ logger = logging.getLogger(__name__)
 
 TITLE_MAX_CHARS = 28
 SANDBOX_TITLE_PREFIX = "沙盒 · "
+# A saved reply cut off partway (stop, error, timeout). A later complete reply
+# to the same user message replaces it in place.
+INTERRUPTED_REPLY_CODES = frozenset({
+    "generation_cancelled", "client_disconnected", "continuation_error",
+    "provider_error", "provider_timeout", "invalid_protocol_completion", "uncommitted_workflow_claim",
+    "continuation_timeout", "continuation_empty", "continuation_protocol",
+})
+# A reply the user stopped partway counts as finished; only failures are redone.
+RESUMABLE_REPLY_CODES = INTERRUPTED_REPLY_CODES - {"generation_cancelled"}
 
 
 async def load_reply_history(db: AsyncSession, *, subject_id: str, session_id: str,
@@ -342,10 +351,7 @@ async def finish_turn(
     user_message, conversation = row
     metrics = telemetry or {}
     usage = metrics.get("usage") or {}
-    message = ConversationMessage(
-        conversation_id=conversation.id,
-        position=user_message.position + 1,
-        role="assistant",
+    fields = dict(
         content=reply_text,
         created_at=created_at or datetime.now(timezone.utc),
         reasoning_content=reasoning_content or None,
@@ -367,7 +373,20 @@ async def finish_turn(
         error_code=metrics.get("error_code"),
         prompt_version=metrics.get("prompt_version"),
     )
-    db.add(message)
+    # Keep the cut-off reply's id (feedback and card anchors point at it).
+    interrupted = await db.scalar(select(ConversationMessage).where(
+        ConversationMessage.conversation_id == conversation.id,
+        ConversationMessage.position == user_message.position + 1,
+        ConversationMessage.role == "assistant",
+        ConversationMessage.error_code.in_(RESUMABLE_REPLY_CODES)))
+    if interrupted is not None:
+        for key, value in fields.items():
+            setattr(interrupted, key, value)
+        message = interrupted
+    else:
+        message = ConversationMessage(conversation_id=conversation.id, position=user_message.position + 1,
+                                      role="assistant", **fields)
+        db.add(message)
     await db.flush()
     from .config import get_settings
     if get_settings().goal_card_ui_enabled:

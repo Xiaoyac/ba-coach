@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { cancelGeneration, sameMessageTiming, streamChat, type ChatMessage, type RoutingMeta } from "@/lib/api";
-import { hasDurableReplyForTurn } from "@/lib/replyBinding";
+import { hasDurableReplyForTurn, unansweredTail } from "@/lib/replyBinding";
 import { acknowledgeChatSend, readFailedSends, reconcileFailedSends, safeChatTransportError, visibleFailedSends, writeFailedSends, type FailedChatSend } from "@/lib/chatRecovery";
 import { readConversationSelection, rememberConversationSelection, forgetConversationSelection } from "@/lib/conversationSelection";
 import {
@@ -51,6 +51,7 @@ import {
  */
 const SYNC_RECONNECT_MS = 1_000;
 const SYNC_FALLBACK_INTERVAL_MS = 2_000;
+const REPLY_STILL_RUNNING = "上一条回复还在生成，完成后会自动显示。";
 
 type ConversationTurn = {
   id: string;
@@ -138,6 +139,11 @@ export default function ConversationWorkspace({
   const [failedSends, setFailedSends] = useState<FailedChatSend[]>([]);
   const failedSendsRef = useRef<FailedChatSend[]>([]);
   const lastSendError = useRef<{ id: string; sessionId: string; message: string } | null>(null);
+  // Every user message gets a reply. One left unanswered by a stop before any
+  // text, an error or a server restart is answered when its chat is next
+  // opened, once per load. (A closed page no longer stops the server.)
+  const resumeCandidate = useRef<{ sessionId: string; messageId: number } | null>(null);
+  const resumedMessageIds = useRef(new Set<number>());
   const updateFailedSends = useCallback((update: (items: FailedChatSend[]) => FailedChatSend[]) => {
     const next = update(failedSendsRef.current);
     if (next === failedSendsRef.current) return;
@@ -282,6 +288,10 @@ export default function ConversationWorkspace({
     setReplyWaiting(false);
     setMessages(detail.messages);
     setRouting(detail.next_module ? { next_module: detail.next_module, routing_pending: false, routed_by: "stored_state" } : {});
+    const unanswered = unansweredTail(detail.messages);
+    if (unanswered && detail.reply_running) setGenerationNotice(REPLY_STILL_RUNNING);
+    resumeCandidate.current = unanswered?.id && !detail.reply_running && !resumedMessageIds.current.has(unanswered.id)
+      ? { sessionId: detail.session_id, messageId: unanswered.id } : null;
   }
 
   const applyRemoteSnapshot = useCallback((detail: ConversationDetail) => {
@@ -366,6 +376,9 @@ export default function ConversationWorkspace({
     appliedRevisions.current.set(detail.session_id, revision);
     pendingFloors.current.delete(detail.session_id);
     setReplyWaiting(false);
+    if (!detail.reply_running || !unansweredTail(detail.messages)) {
+      setGenerationNotice(current => current === REPLY_STILL_RUNNING ? null : current);
+    }
     setMessages((prev) => {
       const same =
         prev.length === detail.messages.length &&
@@ -708,6 +721,18 @@ export default function ConversationWorkspace({
     };
   }, [sessionId, applyRemoteSnapshot]);
 
+  useEffect(() => {
+    const candidate = resumeCandidate.current;
+    if (!candidate || loadingConversation || candidate.sessionId !== sessionId || turns.current.has(candidate.sessionId)) return;
+    const target = unansweredTail(messages);
+    if (target?.id !== candidate.messageId) return;
+    resumeCandidate.current = null;
+    resumedMessageIds.current.add(candidate.messageId);
+    // A reply cut off by an error is hidden while its replacement is written.
+    const upToTarget = messages.slice(0, messages.indexOf(target) + 1);
+    void handleSend(target.content, undefined, undefined, { userMessageId: candidate.messageId, messages: upToTarget });
+  });
+
   async function handleStop() {
     const sourceId = activeSessionIdRef.current;
     const turn = sourceId ? turns.current.get(sourceId) : undefined;
@@ -810,7 +835,8 @@ export default function ConversationWorkspace({
     }
   }
 
-  async function handleSend(text: string, metadata?: Record<string, string>, retry?: { item: FailedChatSend; messages: ChatMessage[] }) {
+  async function handleSend(text: string, metadata?: Record<string, string>, retry?: { item: FailedChatSend; messages: ChatMessage[] },
+    resume?: { userMessageId: number; messages: ChatMessage[] }) {
     const submittedAt = performance.now();
     const sourceId = activeSessionIdRef.current;
     if ((sourceId && (replyEffortSaveRef.current.has(sourceId) || mediatorSaveRef.current.has(sourceId)))
@@ -819,12 +845,14 @@ export default function ConversationWorkspace({
       return;
     }
     const controller = new AbortController();
-    const baseMessages = retry?.messages ?? messages;
+    // A resumed turn answers the user row already on screen; it is not added again.
+    const baseMessages = resume ? resume.messages.slice(0, -1) : retry?.messages ?? messages;
     const baseline = baseMessages.length;
+    const userMessage: ChatMessage = resume?.messages.at(-1) ?? { role: "user", content: text, created_at: new Date().toISOString() };
     const turn: ConversationTurn = {
-      id: crypto.randomUUID(), sessionId: sourceId, userMessageId: null,
+      id: crypto.randomUUID(), sessionId: sourceId, userMessageId: resume?.userMessageId ?? null,
       startedAt: Date.now(), controller, cancelled: false, stopRequested: false,
-      messages: [...baseMessages, { role: "user", content: text, created_at: new Date().toISOString() }, {
+      messages: [...baseMessages, userMessage, {
         role: "assistant", content: "", reasoning_content: "", model_name: null,
         routing_reasoning_content: "", router_model_name: null,
       }],
@@ -834,7 +862,8 @@ export default function ConversationWorkspace({
     turns.current.set(sourceId, turn);
     // Persist before the first network await: 401, refresh or logout may
     // unmount this workspace before a failure handler can save the original.
-    if (!metadata) updateFailedSends(items => [...items, {
+    // A failed resume is tried again the next time the chat is opened.
+    if (!metadata && !resume) updateFailedSends(items => [...items, {
       id: turn.id, sessionId: sourceId, text, userMessageId: null,
     }]);
     pendingFloors.current.set(sourceId, baseline + 2);
@@ -880,7 +909,8 @@ export default function ConversationWorkspace({
     const deadline = window.setTimeout(() => controller.abort(), 1230000);
     try {
       await streamChat(
-        { message: text, session_id: sourceId, generation_id: turn.id, ...(retry ? { retry_of_message_id: retry.item.userMessageId! } : {}), ...(metadata ? {metadata} : {}) },
+        { message: text, session_id: sourceId, generation_id: turn.id, ...(retry ? { retry_of_message_id: retry.item.userMessageId! } : {}),
+          ...(resume ? { resume_of_message_id: resume.userMessageId } : {}), ...(metadata ? {metadata} : {}) },
         {
           onRetry: value => {
             if (!ownsTask() || value.generation_id !== turn.id || turn.stopRequested || turn.cancelled) return;
@@ -998,7 +1028,7 @@ export default function ConversationWorkspace({
       }
       // The save/cancel SSE receipt releases the turn immediately. A subsequent
       // best-effort history GET must not hold the composer or generation state.
-      if (terminalAcknowledged && (!replySaved || turn.error) && ownsTask() && turn.error && !turn.cancelled && !metadata && mountedRef.current) {
+      if (terminalAcknowledged && (!replySaved || turn.error) && ownsTask() && turn.error && !turn.cancelled && !metadata && !resume && mountedRef.current) {
         updateFailedSends(items => [...items.filter(item => item.id !== turn.id), {
           id: turn.id, sessionId: sourceId, text, userMessageId: turn.userMessageId,
         }]);
@@ -1032,7 +1062,7 @@ export default function ConversationWorkspace({
         if (detail && hasDurableReply(detail)) {
           turn.error = null;
           pendingFloors.current.delete(sourceId);
-        } else if (turn.error && !turn.cancelled && !metadata && (!retry || turn.userMessageId !== null) && mountedRef.current) {
+        } else if (turn.error && !turn.cancelled && !metadata && !resume && (!retry || turn.userMessageId !== null) && mountedRef.current) {
           const failure = { id: turn.id, sessionId: sourceId, text, userMessageId: turn.userMessageId };
           updateFailedSends(items => [...items.filter(item => item.id !== turn.id), failure]);
           lastSendError.current = { id: turn.id, sessionId: sourceId, message: turn.error };

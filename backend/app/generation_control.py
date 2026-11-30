@@ -98,6 +98,9 @@ class GenerationRegistry:
             self.active_sessions[session_key] = entry
         return entry
 
+    def running(self, owner, session_id):
+        return (owner, session_id) in self.active_sessions
+
     async def cancel(self, owner, generation_id):
         entry = self._get(owner, generation_id)
         if entry.phase in {"finalizing", "finished"}:

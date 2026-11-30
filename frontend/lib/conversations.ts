@@ -34,6 +34,8 @@ export interface ConversationDetail extends ConversationSummary {
   reply_mode?: "ack_deep";
   reply_effort?: ConversationReplyEffort | null;
   reply_effort_options?: ConversationReplyEffort[];
+  /** A reply is still being written on the server; it appears once saved. */
+  reply_running?: boolean;
 }
 
 export interface ReferenceChunk {
