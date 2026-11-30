@@ -316,3 +316,32 @@ async def test_new_primary_binds_new_saved_draft_without_editing_old_confirmed_c
     old = (await db.execute(select(plans).where(plans.c.id == "old-confirmed"))).mappings().one()
     assert old["record_status"] == "confirmed" and old["activity_content"] == "旧核心散步"
     assert await db.scalar(select(goals.c.current_plan_record_id).where(goals.c.id == "g1")) == "old-confirmed"
+
+
+async def test_card_left_on_a_replaced_goal_follows_the_current_plan(goal_api):
+    # 11/28: a card opened on one draft goal; a minute later the chat moved to
+    # a new goal, every detail was saved to its plan, and the old card was
+    # never synced again, so it could not pass review or be confirmed.
+    _, db, _ = goal_api
+    plans, cycles, rt = (schema.tables[name] for name in
+        ("module_two_record", "pa_cycles", "conversation_runtime_states"))
+    await db.execute(insert(plans), {"id": "old-draft", "goal_id": "g1", "version_no": 1,
+        "timezone": "Asia/Shanghai", "activity_content": "散步", "location": "公园"})
+    await db.execute(insert(cycles), {"id": "old-cycle", "goal_id": "g1", "ordinal": 1, "status": "planning"})
+    await db.execute(update(rt).where(rt.c.conversation_id == 1).values(active_goal_id="g1", active_cycle_id="old-cycle"))
+    conversation, state, _, card = await setup_card(db)
+    assert card["goal_id"] == "g1" and card["plan_id"] == "old-draft" and card["fields"]["location"] == "公园"
+
+    await db.execute(insert(plans), {"id": "new-draft", "goal_id": "g2", "version_no": 1,
+        "timezone": "Asia/Shanghai", "activity_content": "跟着视频跳操", "schedule_text": "周三晚上",
+        "duration_minutes": 30, "difficulty_rating": 5})
+    await db.execute(insert(cycles), {"id": "new-cycle", "goal_id": "g2", "ordinal": 1, "status": "planning"})
+    record = (await db.execute(select(plans).where(plans.c.id == "new-draft"))).mappings().one()
+    moved = {**state, "active_goal_id": "g2", "active_cycle_id": "new-cycle"}
+    result = await sync_core_card(db, conversation, moved, "discussing", record)
+    assert result["id"] == card["id"] and result["goal_id"] == "g2" and result["plan_id"] == "new-draft"
+    # The old goal's details do not leak onto the new goal's card.
+    assert result["fields"] == {"activity_content": "跟着视频跳操", "schedule_text": "周三晚上",
+                                "duration_minutes": 30, "difficulty_rating": 5}
+    row = await read_card_row(db, conversation.id, "a")
+    assert row["cycle_id"] == "new-cycle" and row["review"] is None

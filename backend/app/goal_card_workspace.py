@@ -315,16 +315,19 @@ async def sync_core_card(db, conversation, state, phase, record):
         .with_for_update())).mappings().one_or_none()
     if not row or row["phase"] == "paused":
         return None
-    if row["cycle_id"] not in {None, state.get("active_cycle_id")}:
-        return None
     record_goal = record.get("goal_id")
-    if record_goal != state.get("active_goal_id") or (row["goal_id"] not in {None, record_goal}):
+    if record_goal != state.get("active_goal_id"):
         return None
     # Confirmed is an observed database result, never a model-proposed phase.
     if phase == "confirmed" and (record.get("record_status") != "confirmed"
             or record.get("confirmation_status") != "confirmed" or not record.get("confirmation_message_id")):
         raise ValueError("plan_not_confirmed")
-    fields = {**(row["fields"] or {}), **await _core_fields(db, record)}
+    # An unconfirmed card left on a goal or cycle this chat has since replaced
+    # follows the current plan, starting from that plan's fields only.
+    # Otherwise it is never synced again and can never pass review.
+    replaced = (row["cycle_id"] not in {None, state.get("active_cycle_id")}
+                or row["goal_id"] not in {None, record_goal})
+    fields = {**({} if replaced else row["fields"] or {}), **await _core_fields(db, record)}
     changes = {"fields": fields, "phase": phase, "goal_id": record_goal, "plan_id": record.get("id"),
         "cycle_id": state.get("active_cycle_id"), "concerns": []}
     if phase == "confirmed":
