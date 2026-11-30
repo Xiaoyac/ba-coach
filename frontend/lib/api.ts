@@ -52,6 +52,8 @@ export interface ChatMessage {
   stream_phase?: "lead" | "body";
   stream_lead_length?: number;
   reply_status?: "interrupted" | "incomplete" | null;
+  /** Cut off by a failure rather than stopped by the user; rewritten on reopen. */
+  reply_resumable?: boolean;
   /** Provider-supplied thinking, disclosed separately from the final answer. */
   reasoning_content?: string | null;
   model_name?: string | null;
@@ -68,6 +70,8 @@ export interface ChatRequest {
   message: string;
   generation_id?: string;
   retry_of_message_id?: number;
+  /** Answer this saved, still unanswered user message without saving it again. */
+  resume_of_message_id?: number;
   session_id?: string | null;
   provider?: "claude" | "deepseek" | "doubao";
   /** Pin a module and skip the router, e.g. "module_3". */
@@ -168,6 +172,11 @@ export async function streamChat(
   checkAuthentication(res);
 
   if (!res.ok || !res.body) {
+    // Another tab already answered it (or the user wrote again): nothing to do.
+    if (body.resume_of_message_id && res.status === 409) {
+      handlers.onPersisted?.(false);
+      return;
+    }
     let message = chatRequestError(res.status);
     if (body.retry_of_message_id && res.status === 409) {
       const result = await res.json().catch(() => null);

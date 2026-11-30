@@ -58,6 +58,8 @@ from ..session import SessionStore, get_session_store
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["chat"])
+# Strong references to turns that outlive their request.
+_running_turns: set[asyncio.Task] = set()
 
 # Graph events that are forwarded to SSE clients. `trace` is intentionally
 # excluded by default — it is node-level telemetry, useful in logs and in the
@@ -444,7 +446,7 @@ async def chat(
         # after the new assistant row is durable.
         cancel_on_timeout=False,
     )
-    if request.retry_of_message_id is not None:
+    if request.retry_of_message_id is not None or request.resume_of_message_id is not None:
         raise HTTPException(400, "请使用流式聊天的恢复入口重试。")
     provider = await _resolve_provider(request, db, subject_id=subject_id)
     router_prompt = await effective_router_prompt(db)
@@ -555,16 +557,32 @@ async def chat_stream(
         generations.finish(control)
         raise
 
-    async def tracked_body():
+    # The user's message is already saved, so its reply is written and saved
+    # even if the page closes; only an explicit stop (/chat/cancel) ends it.
+    # The turn runs in its own task and the response only relays its frames.
+    frames: asyncio.Queue[str | None] = asyncio.Queue()
+
+    async def run_turn():
         try:
             async for frame in response.body_iterator:
-                yield frame
+                frames.put_nowait(frame)
+        except Exception:  # noqa: BLE001
+            logger.exception("detached chat turn failed for session %s", request.session_id)
         finally:
             try:
                 await response.body_iterator.aclose()
             finally:
                 generations.finish(control)
-    return StreamingResponse(tracked_body(), media_type="text/event-stream", headers=dict(response.headers))
+                frames.put_nowait(None)
+
+    task = asyncio.create_task(run_turn())
+    _running_turns.add(task)
+    task.add_done_callback(_running_turns.discard)
+
+    async def relay():
+        while (frame := await frames.get()) is not None:
+            yield frame
+    return StreamingResponse(relay(), media_type="text/event-stream", headers=dict(response.headers))
 
 
 @router.post("/chat/cancel")
@@ -593,12 +611,16 @@ async def _prepare_chat_stream(
         timeout_seconds=settings.routing_wait_timeout_seconds,
         cancel_on_timeout=False,
     )
-    from ..chat_retry import validate_retry
+    from ..chat_retry import resume_target, validate_retry
     await validate_retry(db, request, subject_id)
+    resume = await resume_target(db, request, subject_id)
     provider = await _resolve_provider(request, db, subject_id=subject_id)
     router_prompt = await effective_router_prompt(db)
-    state, session_id = await _initial_state(request, store, db, subject_id=subject_id, received_at=received_at)
-    user_message_id = await _persist_user_message(
+    # A resumed turn keeps the user's original time; relative times they gave
+    # ("刚才", "明天") still refer to when they said them.
+    state, session_id = await _initial_state(request, store, db, subject_id=subject_id,
+                                             received_at=resume.created_at if resume else received_at)
+    user_message_id = resume.message_id if resume else await _persist_user_message(
         db,
         subject_id=subject_id,
         session_id=session_id,
@@ -651,6 +673,15 @@ async def _prepare_chat_stream(
         reply_mode = "standard"
         turn_lock = await store.get_turn_lock(session_id)
         async with turn_lock, request_event_scope(session_id, user_message_id):
+            if resume is not None:
+                from ..chat_retry import still_unanswered
+                async with get_sessionmaker()() as check_db:
+                    unanswered = await still_unanswered(check_db, resume)
+                if not unanswered:
+                    yield _sse("persisted", {"saved": False, "skipped": "already_answered"})
+                    return
+                await store.drop_unanswered_tail(session_id, request.message)
+
             async def preserve_interrupted(code):
                 """Only B-mode bytes already released become an interrupted row."""
                 text = "".join(reply_parts)

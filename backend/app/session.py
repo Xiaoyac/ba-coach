@@ -84,6 +84,11 @@ class SessionStore(ABC):
         """Align a completed reply with transport composition under the turn lock."""
         raise NotImplementedError
 
+    async def drop_unanswered_tail(self, session_id: str, content: str) -> bool:
+        """Remove an unanswered last user message, and any cut-off reply to it,
+        before the graph answers it again."""
+        raise NotImplementedError
+
 
 class InMemorySessionStore(SessionStore):
     """Process-local store with TTL expiry and history trimming."""
@@ -204,6 +209,23 @@ class InMemorySessionStore(SessionStore):
                     or latest.created_at != expected.created_at):
                 return False
             session.messages[-1] = latest.model_copy(update={"content": content})
+            session.updated_at = time.time()
+            return True
+
+    async def drop_unanswered_tail(self, session_id: str, content: str) -> bool:
+        # The graph appends the user's input with its reply; a copy left by a
+        # stopped turn or a DB rehydrate would otherwise appear twice.
+        async with self._lock:
+            session = self._sessions.get(session_id)
+            if not session or not session.messages:
+                return False
+            tail = session.messages[-2:]
+            if len(tail) == 2 and tail[0].role == "user" and tail[0].content == content and tail[1].role == "assistant":
+                del session.messages[-2:]
+            elif tail[-1].role == "user" and tail[-1].content == content:
+                session.messages.pop()
+            else:
+                return False
             session.updated_at = time.time()
             return True
 

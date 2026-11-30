@@ -59,6 +59,9 @@ class ChatRequest(BaseModel):
     message: str = Field(..., min_length=1, max_length=20_000)
     generation_id: UUID | None = None
     retry_of_message_id: int | None = Field(default=None, gt=0)
+    # Reply to this already-saved, still unanswered user message instead of
+    # saving the text again (a stopped or interrupted turn, reopened later).
+    resume_of_message_id: int | None = Field(default=None, gt=0)
     # Omit on the first turn — the server mints one and returns it.
     session_id: str | None = None
     # Override the server default for this request ("claude" | "deepseek").
@@ -879,6 +882,8 @@ class ConversationMessageDetail(Message):
     reply_to_message_id: int | None = None
     timing: MessageTiming | None = None
     reply_status: Literal["interrupted", "incomplete"] | None = None
+    # Cut off by a failure (not stopped by the user): rewritten on reopen.
+    reply_resumable: bool = False
 
 
 class ConversationThinkingUpdate(BaseModel):
@@ -915,6 +920,9 @@ class ConversationDetail(ConversationSummary):
     # `module`: the latest assistant reply may belong to the previous module.
     next_module: str | None = None
     routing_mode: Literal["router_code", "router_only"] = "router_code"
+    # A reply for this chat is still being written on the server (the page that
+    # asked for it may have closed); it appears when saved.
+    reply_running: bool = False
 
 
 class AdminSandboxConversation(ConversationDetail):

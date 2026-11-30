@@ -23,7 +23,7 @@ from ..client_timing import ClientTiming, record_client_timing
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..conversation_store import create_conversation_with_opening
+from ..conversation_store import INTERRUPTED_REPLY_CODES, RESUMABLE_REPLY_CODES, create_conversation_with_opening
 from ..db import get_db, get_sessionmaker
 from ..identity import CallerIdentity, require_caller, require_subject_id, require_admin
 from ..conversation_thinking import effective_thinking
@@ -144,11 +144,9 @@ def _detail(c: Conversation, *, next_module: str | None = None,
             routing_reasoning_content=message.routing_reasoning_content,
             router_model_name=message.router_model_name,
             timing=timing,
-            reply_status=("incomplete" if message.error_code == "reply_length_limit" else "interrupted" if message.error_code in {
-                "generation_cancelled", "client_disconnected", "continuation_error",
-                "provider_error", "provider_timeout", "invalid_protocol_completion", "uncommitted_workflow_claim",
-                "continuation_timeout", "continuation_empty", "continuation_protocol",
-            } else None),
+            reply_status=("incomplete" if message.error_code == "reply_length_limit"
+                          else "interrupted" if message.error_code in INTERRUPTED_REPLY_CODES else None),
+            reply_resumable=message.role == "assistant" and message.error_code in RESUMABLE_REPLY_CODES,
         )
 
     return ConversationDetail(
@@ -184,7 +182,8 @@ async def _detail_with_runtime(
         UserAccount.profile_uuid == conversation.subject_id)) == "user"
     knowledge_policy = await knowledge_policy_for_conversation(db,
         session_id=conversation.session_id, subject_id=conversation.subject_id)
-    return _detail(
+    from ..generation_control import generations
+    detail = _detail(
         conversation, next_module=runtime.module if runtime else None, routing_mode=mode,
         thinking_enabled=await effective_thinking(db, session_id=conversation.session_id, subject_id=conversation.subject_id),
         reply_mode=await effective_reply_mode(db, session_id=conversation.session_id, subject_id=conversation.subject_id),
@@ -194,6 +193,8 @@ async def _detail_with_runtime(
         knowledge_mediator_enabled=knowledge_policy.legacy,
         knowledge_mediator_node_enabled=knowledge_policy.mediator_node_enabled,
     )
+    detail.reply_running = generations.running(conversation.subject_id, conversation.session_id)
+    return detail
 
 
 @router.post("", response_model=ConversationDetail, status_code=status.HTTP_201_CREATED)
