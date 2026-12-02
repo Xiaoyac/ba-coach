@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel
-from sqlalchemy import delete, or_, select, update
+from sqlalchemy import and_, case, delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -114,6 +114,80 @@ async def _directory_row_or_404(db: AsyncSession, account_id: int):
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到该账号")
     return row
+
+
+class AdminConversationOverviewItem(BaseModel):
+    """One chat in the all-accounts overview: who, when and how long, no transcript."""
+
+    session_id: str
+    title: str
+    account: AdminAccountItem
+    first_message_at: datetime
+    last_message_at: datetime
+    message_count: int
+    # Messages inside the requested window; equals message_count without one.
+    messages_in_range: int
+
+
+class AdminConversationOverview(BaseModel):
+    conversations: list[AdminConversationOverviewItem]
+
+
+@router.get("/conversations", response_model=AdminConversationOverview)
+async def list_all_conversations(
+    since: datetime | None = Query(default=None),
+    until: datetime | None = Query(default=None),
+    caller: CallerIdentity = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> AdminConversationOverview:
+    """Every account's chats, newest activity first. Nothing is written.
+
+    With ``since`` and/or ``until`` (``until`` excluded) only chats that have at
+    least one message in that window are listed. Naive values are read as UTC.
+    """
+    since, until = (value.replace(tzinfo=timezone.utc) if value is not None and value.tzinfo is None else value
+                    for value in (since, until))
+    if since is not None and until is not None and since >= until:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="开始日期需要早于结束日期")
+    sent = ConversationMessage.created_at
+    window = [condition for condition in (
+        sent >= since if since is not None else None,
+        sent < until if until is not None else None,
+    ) if condition is not None]
+    in_range = func.sum(case((and_(*window), 1), else_=0)) if window else func.count(ConversationMessage.id)
+    statement = (
+        select(
+            Conversation.session_id, Conversation.title, Conversation.subject_id,
+            func.count(ConversationMessage.id).label("message_count"),
+            func.min(sent).label("first_message_at"),
+            func.max(sent).label("last_message_at"),
+            in_range.label("messages_in_range"),
+        )
+        .join(ConversationMessage, ConversationMessage.conversation_id == Conversation.id)
+        .group_by(Conversation.id, Conversation.session_id, Conversation.title, Conversation.subject_id)
+    )
+    if window:
+        statement = statement.having(in_range > 0)
+    chats = (await db.execute(statement)).all()
+    subjects = {chat.subject_id for chat in chats}
+    accounts = {
+        row[0].profile_uuid: _item(row)
+        for row in (await db.execute(
+            _directory_query().where(UserAccount.profile_uuid.in_(subjects)))).all()
+    } if subjects else {}
+    logger.info("administrator %s listed all chats (since=%s, until=%s)",
+                await audit_identity(db, caller.account), since, until)
+    # A chat whose account is gone cannot be opened from here, so it is not listed.
+    items = [
+        AdminConversationOverviewItem(
+            session_id=chat.session_id, title=chat.title, account=accounts[chat.subject_id],
+            first_message_at=chat.first_message_at, last_message_at=chat.last_message_at,
+            message_count=chat.message_count, messages_in_range=int(chat.messages_in_range or 0),
+        )
+        for chat in chats if chat.subject_id in accounts
+    ]
+    items.sort(key=lambda item: item.last_message_at, reverse=True)
+    return AdminConversationOverview(conversations=items)
 
 
 @router.get("/{account_id}/conversations", response_model=AdminConversationTimeline)

@@ -79,6 +79,40 @@ export async function fetchAccountConversations(
   return res.json();
 }
 
+/** One chat in the all-accounts overview: who, when and how long, no transcript. */
+export interface AdminConversationOverviewItem {
+  session_id: string;
+  title: string;
+  account: AdminAccountItem;
+  first_message_at: string;
+  last_message_at: string;
+  message_count: number;
+  /** Messages inside the requested window; equals message_count without one. */
+  messages_in_range: number;
+}
+
+/**
+ * Every account's chats, newest activity first. With a window, only chats that
+ * have a message in [since, until) are listed.
+ */
+export async function fetchConversationOverview(
+  window: { since?: Date; until?: Date },
+  signal?: AbortSignal,
+): Promise<AdminConversationOverviewItem[]> {
+  const params = new URLSearchParams();
+  if (window.since) params.set("since", window.since.toISOString());
+  if (window.until) params.set("until", window.until.toISOString());
+  const suffix = params.size ? `?${params.toString()}` : "";
+  const res = await fetch(`${API_BASE}/api/admin/accounts/conversations${suffix}`, {
+    headers: apiHeaders(),
+    signal,
+    cache: "no-store",
+  });
+  if (!res.ok) throw new Error(await detail(res, "无法读取对话列表"));
+  const body = (await res.json()) as { conversations: AdminConversationOverviewItem[] };
+  return body.conversations;
+}
+
 /** What the 调试详情 panels of one saved reply need beyond the transcript itself. */
 export async function fetchAccountMessageDebug(
   accountId: number,

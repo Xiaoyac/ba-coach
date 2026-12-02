@@ -271,3 +271,62 @@ def test_admin_reads_another_accounts_chats_read_only(
     assert client.get("/api/admin/accounts/999999/conversations", headers=admin_headers).status_code == 404
     # Members cannot read anyone's history, their own included, through this route.
     assert client.get(f"/api/admin/accounts/{account_id}/conversations", headers=member).status_code == 403
+
+
+def test_admin_lists_every_accounts_chats_by_date_window(
+    client: TestClient, admin_headers: dict[str, str], register, db_sessionmaker
+) -> None:
+    from datetime import datetime, timezone
+
+    member = register(username="overviewer", nickname="总览用户")
+
+    def at(day: int, hour: int = 12) -> datetime:
+        return datetime(2026, 11, day, hour, tzinfo=timezone.utc)
+
+    async def seed() -> None:
+        async with db_sessionmaker() as db:
+            profiles = dict((await db.execute(select(UserAccount.username, UserAccount.profile_uuid).where(
+                UserAccount.username.in_(["overviewer", "directoryadmin"])))).all())
+            early = Conversation(subject_id=profiles["overviewer"], session_id="overview-early", title="十一月初")
+            early.messages = [ConversationMessage(position=i, role="user" if i % 2 == 0 else "assistant",
+                                                  content=f"早{i}", created_at=at(2)) for i in range(4)]
+            # Spans the window: one message before it, two inside.
+            spanning = Conversation(subject_id=profiles["overviewer"], session_id="overview-span", title="跨了几天")
+            spanning.messages = [
+                ConversationMessage(position=0, role="user", content="开始", created_at=at(9)),
+                ConversationMessage(position=1, role="assistant", content="嗯", created_at=at(10, 1)),
+                ConversationMessage(position=2, role="user", content="继续", created_at=at(11, 23)),
+            ]
+            own = Conversation(subject_id=profiles["directoryadmin"], session_id="overview-admin", title="管理员自己")
+            own.messages = [ConversationMessage(position=0, role="user", content="测试", created_at=at(10, 8))]
+            orphan = Conversation(subject_id="nobody", session_id="overview-orphan", title="没有账号")
+            orphan.messages = [ConversationMessage(position=0, role="user", content="孤儿", created_at=at(10))]
+            db.add_all([early, spanning, own, orphan])
+            await db.commit()
+    asyncio.run(seed())
+
+    every = client.get("/api/admin/accounts/conversations", headers=admin_headers)
+    assert every.status_code == 200, every.text
+    listed = every.json()["conversations"]
+    # Newest activity first; a chat without an account cannot be opened, so it is absent.
+    assert [c["session_id"] for c in listed] == ["overview-span", "overview-admin", "overview-early"]
+    early = listed[2]
+    assert early["message_count"] == early["messages_in_range"] == 4
+    assert early["account"]["username"] == "overviewer" and early["account"]["role"] == "user"
+    assert listed[1]["account"]["role"] == "admin"
+
+    window = client.get("/api/admin/accounts/conversations", headers=admin_headers, params={
+        "since": "2026-11-10T00:00:00Z", "until": "2026-11-12T00:00:00Z"}).json()["conversations"]
+    assert [c["session_id"] for c in window] == ["overview-span", "overview-admin"]
+    spanning = window[0]
+    assert (spanning["message_count"], spanning["messages_in_range"]) == (3, 2)
+    assert datetime.fromisoformat(spanning["first_message_at"]) == at(9)
+    assert datetime.fromisoformat(spanning["last_message_at"]) == at(11, 23)
+
+    # The window's end is excluded, and an offset is honoured: 11-10 08:00 UTC is 16:00 in Shanghai.
+    assert [c["session_id"] for c in client.get("/api/admin/accounts/conversations", headers=admin_headers,
+        params={"since": "2026-11-10T00:00:00+08:00", "until": "2026-11-10T16:00:00+08:00"},
+    ).json()["conversations"]] == ["overview-span"]
+    assert client.get("/api/admin/accounts/conversations", headers=admin_headers, params={
+        "since": "2026-11-12T00:00:00Z", "until": "2026-11-10T00:00:00Z"}).status_code == 422
+    assert client.get("/api/admin/accounts/conversations", headers=member).status_code == 403

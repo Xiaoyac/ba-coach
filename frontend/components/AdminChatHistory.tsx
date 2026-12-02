@@ -166,9 +166,12 @@ function DatePicker({ days, initial, onPick }: { days: Set<string>; initial: str
  */
 export default function AdminChatHistory({
   account: initialAccount,
+  sessionId,
   onClose,
 }: {
   account: AdminAccountItem;
+  /** Show only this chat of the account; export and share links work as usual. */
+  sessionId?: string;
   onClose: () => void;
 }) {
   const [account, setAccount] = useState(initialAccount);
@@ -197,13 +200,13 @@ export default function AdminChatHistory({
     fetchAccountConversations(initialAccount.id, controller.signal)
       .then((result) => {
         setAccount(result.account);
-        setChats(result.conversations);
+        setChats(sessionId ? result.conversations.filter((chat) => chat.session_id === sessionId) : result.conversations);
       })
       .catch((err) => {
         if (!controller.signal.aborted) setError(err instanceof Error ? err.message : String(err));
       });
     return () => controller.abort();
-  }, [initialAccount.id]);
+  }, [initialAccount.id, sessionId]);
 
   // Open at the newest message, the way the chat itself does.
   useLayoutEffect(() => {
@@ -362,6 +365,7 @@ export default function AdminChatHistory({
                 <span className="font-mono">@{account.username}</span>
                 {account.research_id && <> · 被试编号 <span className="font-mono">{account.research_id}</span></>}
                 {chats && <> · {entries.length} 条消息{several && <> · {chats.length} 段对话</>}</>}
+                {sessionId && chats?.[0] && <> · {chats[0].title || "未命名对话"}</>}
               </p>
             </div>
             <span className="hidden shrink-0 rounded-full bg-raised px-2.5 py-1 text-[0.62rem] tracking-[0.12em] text-ink-muted sm:inline">
@@ -558,7 +562,7 @@ export default function AdminChatHistory({
                   </section>
                 ))}
                 <p className="pt-6 text-center text-[0.68rem] text-ink-faint">
-                  — 以上是全部记录 · 只读查看，不会通知用户，也不会改动对话 —
+                  — 以上是{sessionId ? "这段对话的" : ""}全部记录 · 只读查看，不会通知用户，也不会改动对话 —
                 </p>
               </div>
             )}
