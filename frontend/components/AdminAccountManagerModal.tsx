@@ -10,6 +10,7 @@ import {
 } from "@/lib/adminAccounts";
 import { ChatDotsMark, CloseMark, UsersMark } from "@/components/icons";
 import AdminChatHistory from "@/components/AdminChatHistory";
+import AdminConversationOverview from "@/components/AdminConversationOverview";
 import InvitationManager from "@/components/InvitationManager";
 import ConfirmDialog from "@/components/ConfirmDialog";
 
@@ -31,7 +32,7 @@ export default function AdminAccountManagerModal({
   currentUsername: string;
   onClose: () => void;
 }) {
-  const [tab, setTab] = useState<"accounts" | "invitations">("accounts");
+  const [tab, setTab] = useState<"accounts" | "conversations" | "invitations">("accounts");
   const [accounts, setAccounts] = useState<AdminAccountItem[]>([]);
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(true);
@@ -160,12 +161,12 @@ export default function AdminAccountManagerModal({
         </header>
 
         <div className="flex shrink-0 gap-2 border-b border-line px-5 py-3" aria-label="管理分类">
-          {(["accounts", "invitations"] as const).map((value) => <button key={value} type="button" aria-pressed={tab === value}
+          {(["accounts", "conversations", "invitations"] as const).map((value) => <button key={value} type="button" aria-pressed={tab === value}
             onClick={() => setTab(value)} className={`min-h-11 rounded-xl px-4 py-2 text-sm ${tab === value ? "bg-accent-wash text-accent-ink" : "text-ink-muted hover:bg-raised"}`}>
-            {value === "accounts" ? "账号管理" : "注册邀请码"}
+            {{ accounts: "账号管理", conversations: "对话记录", invitations: "注册邀请码" }[value]}
           </button>)}
         </div>
-        {tab === "invitations" ? <div className="zen-scroll min-h-0 flex-1 overflow-y-auto p-4 sm:p-6"><InvitationManager /></div> : <>
+        {tab === "conversations" ? <AdminConversationOverview /> : tab === "invitations" ? <div className="zen-scroll min-h-0 flex-1 overflow-y-auto p-4 sm:p-6"><InvitationManager /></div> : <>
         <form
           className="flex shrink-0 gap-2 border-b border-line px-4 py-3 sm:px-6"
           onSubmit={(event) => {

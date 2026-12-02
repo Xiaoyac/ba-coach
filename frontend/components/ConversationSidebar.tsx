@@ -19,21 +19,11 @@ import {
   TrashMark,
 } from "@/components/icons";
 
-function relativeTime(iso: string): string {
-  const diffMs = new Date(iso).getTime() - Date.now();
-  const rtf = new Intl.RelativeTimeFormat("zh-CN", { numeric: "auto" });
-
-  const diffMin = Math.round(diffMs / 60_000);
-  if (Math.abs(diffMin) < 1) return "刚刚";
-  if (Math.abs(diffMin) < 60) return rtf.format(diffMin, "minute");
-
-  const diffHour = Math.round(diffMin / 60);
-  if (Math.abs(diffHour) < 24) return rtf.format(diffHour, "hour");
-
-  const diffDay = Math.round(diffHour / 24);
-  if (Math.abs(diffDay) < 30) return rtf.format(diffDay, "day");
-
-  return rtf.format(Math.round(diffDay / 30), "month");
+/** The conversation's last activity as a calendar date and time, e.g. 2026/12/03 14:05. */
+function activityDate(iso: string): string {
+  return new Date(iso).toLocaleString("zh-CN", {
+    year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit",
+  });
 }
 
 /** Matches the server's `title` column so a rename can't fail validation. */
@@ -322,7 +312,7 @@ export default function ConversationSidebar({
                       </span>
                     </span>
                     <span className="block truncate text-[0.68rem] text-ink-faint">
-                      {relativeTime(c.updated_at)}
+                      {activityDate(c.updated_at)}
                     </span>
                   </button>
 
