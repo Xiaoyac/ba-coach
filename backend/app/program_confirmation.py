@@ -235,10 +235,15 @@ async def commit_confirmation(db, *, conversation, state, user_id, pending, mess
     else:
         # The column identifies the actual ABC acknowledgement, not
         # this separate final web confirmation (which is audit-logged).
+        cycles, goals = schema.tables["pa_cycles"], schema.tables["pa_goals"]
+        existing_cycle = (await db.execute(select(cycles.c.status).where(
+            cycles.c.id == cycle_id, cycles.c.goal_id == goal_id).with_for_update())).one_or_none()
+        if existing_cycle and existing_cycle.status == "completed":
+            # Idempotent closure: never double-count or fail on duplicate submit/retry.
+            return "module_2", None
         common["confirmation_message_id"] = pending["confirmation_message_id"]
         await db.execute(update(table).where(table.c.id == pending["id"]).values(**common,
             confirmed_at=pending["confirmed_at"] or now()))
-        cycles, goals = schema.tables["pa_cycles"], schema.tables["pa_goals"]
         await db.execute(update(cycles).where(cycles.c.id == cycle_id, cycles.c.goal_id == goal_id).values(
             status="completed", completed_at=now(), updated_at=now()))
         # Close only this attempt. M2 owns the user's next-goal choice.

@@ -172,6 +172,16 @@ export default function GoalFormulationPanel({sessionId, accountKey, module, bus
   async function submit(event?: React.FormEvent<HTMLFormElement>, mode: "submit" | "draft" = "submit") {
     event?.preventDefault();
     if (!card || !sessionId || savingRef.current || busy || loading) return;
+    const rawDuration = draft.duration_minutes.trim();
+    if (rawDuration !== "" && (!/^\d+$/.test(rawDuration) || Number(rawDuration) < 0 || Number(rawDuration) > 1440)) {
+      setError("“每次多长时间”请填写 0～1440 的整数分钟，或先留空。");
+      return;
+    }
+    const rawDifficulty = draft.difficulty_rating.trim();
+    if (rawDifficulty !== "" && (!/^\d+$/.test(rawDifficulty) || Number(rawDifficulty) < 0 || Number(rawDifficulty) > 10)) {
+      setError("“你觉得有多难”请填写 0～10 的整数，或先留空。");
+      return;
+    }
     const targetPrefix = prefix;
     const controller = new AbortController(); mutation.current = controller;
     savingRef.current = true; setSaving(true); setError(""); setNotice("");
@@ -292,7 +302,7 @@ export default function GoalFormulationPanel({sessionId, accountKey, module, bus
       {notice && <p role="status" className="mt-1 text-xs leading-5 text-accent-ink">{notice}</p>}
       {card?.phase === "confirmed" && dirty && <p className="mt-1 text-xs leading-5 text-ink-muted">本次保存不包含你尚未提交的填写；这些内容仍保留在下方卡片中。</p>}
       {card && expanded && <div id="goal-card-editor" className="zen-scroll default-style:mt-3 default-style:max-h-[min(35dvh,420px)] default-style:overflow-y-auto default-style:rounded-2xl default-style:border default-style:border-accent-edge default-style:bg-panel default-style:p-4 default-style:sm:p-5 simple:mt-3 simple:max-h-[min(35dvh,420px)] simple:overflow-y-auto simple:rounded-2xl simple:bg-panel simple:p-4 simple:sm:p-5">
-        {editable ? <form onSubmit={event => void submit(event)}>
+        {editable ? <form noValidate onSubmit={event => void submit(event)}>
           <div className="mb-4"><h3 className="text-base font-semibold">先写下你想到的</h3><p className="mt-1 text-xs leading-5 text-ink-muted">填完后一起讨论，可以与教练再调整。</p></div>
           <div className="grid gap-4 sm:grid-cols-2">
             {fieldKeys.map(key => <label key={key} className={`block min-w-0 ${key === "activity_content" ? "sm:col-span-2" : ""}`}>
@@ -303,6 +313,7 @@ export default function GoalFormulationPanel({sessionId, accountKey, module, bus
             </label>)}
           </div>
           {!!card.concerns?.length && <div className="mt-4 rounded-xl bg-raised p-3"><p className="text-xs font-medium text-accent-ink">还可以一起想想</p><ul className="mt-1 list-disc space-y-1 pl-4 text-xs leading-5 text-ink-muted">{card.concerns.map((concern,index) => <li key={index}>{concern}</li>)}</ul></div>}
+          {(error || readError) && <p role="alert" className="mt-3 text-xs leading-5 text-alert-ink">{error || readError}</p>}
           <div className="mt-5 flex flex-wrap gap-2"><button type="submit" disabled={lock} className="min-h-11 flex-1 rounded-xl bg-accent px-4 text-sm font-medium text-on-accent disabled:opacity-50 sm:flex-none">{saving ? "正在提交…" : "交给教练一起完善"}</button><button type="button" disabled={lock} onClick={() => void submit(undefined, "draft")} className="min-h-11 rounded-xl px-3 text-sm text-ink-muted disabled:opacity-50">暂存，继续聊天</button></div>
           {busy && <p className="mt-2 text-xs text-ink-muted">可以先填写，等教练回复后再提交。</p>}
         </form> : <><h3 className="text-base font-semibold">{card.phase === "paused" ? "暂存的" : "已确认的"}{kind}卡</h3><CardFields fields={card.fields} />{dirty && <details className="mt-4 rounded-xl bg-raised p-3"><summary className="cursor-pointer text-xs text-ink-muted">查看尚未提交的填写</summary><CardFields fields={fieldsOf(draft,card.kind)} /></details>}{card.phase === "paused" ? <><p className="mt-4 text-xs leading-5 text-ink-muted">先保留这些想法，需要时可以再和教练一起完善。</p><button type="button" disabled={lock} onClick={() => void resume()} className="mt-3 min-h-11 rounded-xl bg-accent px-4 text-sm text-on-accent disabled:opacity-50">继续完善</button></> : <p className="mt-4 text-xs leading-5 text-accent-ink">目标信息已保存到“我的目标”，可以随时在那里查看。</p>}</>}

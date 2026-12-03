@@ -497,6 +497,9 @@ class PACardTools:
                 return {'status':'draft_saved','record_id':record_id,'confirmed':False,
                         'saved_draft':_json(dict(saved)) if saved else None}
             _,fresh=await runtime_for(db,self.session_id)
+            if not fresh.get('active_cycle_id'):
+                return {'status':'closed','cycle_id':state.get('active_cycle_id'),'goal_retained':True,
+                        'already_closed':True,'next_goal_choice':'deferred_to_M2','display_text':summary['text']}
             pending=await draft(db,fresh,self.user_id)
             pending,action=await validate_confirmation(db,conversation=conversation,state=fresh,user_id=self.user_id,
                 session_id=self.session_id,payload=SimpleNamespace(record_id=pending['id'],record_hash=record_hash(pending),row_version=fresh['row_version']),

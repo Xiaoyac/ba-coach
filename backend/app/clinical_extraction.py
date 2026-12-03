@@ -268,29 +268,42 @@ async def extract_module_record_detailed(
     )
 
 
-async def assess_risk(
-    provider: LLMProvider, *, user_message: str, max_tokens: int = 256
-) -> dict[str, Any]:
-    """Check one user turn for risk signals. `{}` on any failure.
+def _format_risk_transcript(user_message: str, context_turns: list[tuple[str, str]] | None = None) -> str:
+    if not context_turns:
+        return f"用户本轮发言：{user_message}"
+    lines = ["近期对话上下文（仅用于理解指代与短回答，教练发言不代表用户意图）："]
+    for role, text in context_turns[-6:]:
+        label = "用户" if role == "user" else "教练（仅作语境参考，非用户意图）"
+        lines.append(f"{label}：{text}")
+    lines.append(f"用户本轮发言：{user_message}")
+    return "\n".join(lines)
 
-    Given only the user's own message rather than the whole transcript: the
-    question is what *this person just said*, and feeding back the coach's
-    prior replies (which discuss low mood by design) measurably raises false
-    positives.
-    """
+
+async def assess_risk(
+    provider: LLMProvider,
+    *,
+    user_message: str,
+    context_turns: list[tuple[str, str]] | None = None,
+    max_tokens: int = 256,
+) -> dict[str, Any]:
+    """Check one user turn for risk signals. `{}` on any failure."""
     if not user_message.strip():
         return {}
     return await _extract(
         provider,
         system=_RISK_PROMPT,
         specs=RISK_SPECS,
-        transcript=f"用户本轮发言：{user_message}",
+        transcript=_format_risk_transcript(user_message, context_turns),
         max_tokens=max_tokens,
     )
 
 
 async def assess_risk_detailed(
-    provider: LLMProvider, *, user_message: str, max_tokens: int = 256
+    provider: LLMProvider,
+    *,
+    user_message: str,
+    context_turns: list[tuple[str, str]] | None = None,
+    max_tokens: int = 256,
 ) -> tuple[dict[str, Any], Completion]:
     if not user_message.strip():
         return {}, Completion(text="", model=provider.model)
@@ -298,6 +311,6 @@ async def assess_risk_detailed(
         provider,
         system=_RISK_PROMPT,
         specs=RISK_SPECS,
-        transcript=f"用户本轮发言：{user_message}",
+        transcript=_format_risk_transcript(user_message, context_turns),
         max_tokens=max_tokens,
     )

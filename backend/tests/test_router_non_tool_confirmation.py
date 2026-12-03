@@ -18,8 +18,9 @@ async def member(db):
     await db.commit()
 
 
-@pytest.mark.parametrize('target', ['module_2', 'module_3', 'module_4'])
-async def test_non_tool_member_accepts_exact_card_before_router_selects_independent_stage(goal_api, context, provider, target):
+# M2 may only stay or move to M3; a proposed jump to M4 keeps the chat in M2.
+@pytest.mark.parametrize('target,applied', [('module_2', 'module_2'), ('module_3', 'module_3'), ('module_4', 'module_2')])
+async def test_non_tool_member_accepts_exact_card_before_router_selects_independent_stage(goal_api, context, provider, target, applied):
     client, db, _ = goal_api
     state, _ = await setup_turn(db, '确认，就按这个计划试试。')
     await member(db)
@@ -29,7 +30,7 @@ async def test_non_tool_member_accepts_exact_card_before_router_selects_independ
             'pa_card_tools_enabled': False, 'goal_card_ui_enabled': False}))
     await ctx.store.adopt('chat-a', [], 'module_2', {})
     result = await route_before_reply({**state, 'user_input': '确认，就按这个计划试试。', 'current_module': 'module_2'}, ctx)
-    assert result['current_module'] == target
+    assert result['current_module'] == applied
     assert result['confirmation_receipt']['source'] == 'verified_router_only_card'
     await db.rollback()
     plan = (await db.execute(select(schema.tables['module_two_record']))).mappings().one()

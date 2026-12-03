@@ -40,9 +40,14 @@ async def read_pa_cards(db, *, user_id, goals):
                   if row['status'] == 'cancelled' and goal['status'] == 'replaced' else 'abandoned'
                   if row['status'] == 'cancelled' else 'paused' if goal['status'] == 'paused'
                   else 'draft' if row['status'] == 'planning' and not row['plan_id'] else 'active')
+        has_feedback = (not ended) and (row['review_status'] == 'draft' or row['execution_result'] is not None)
+        review_sync_status = ('closed' if ended else 'feedback_recorded_review_pending' if has_feedback else row['status'])
+        review_sync_label = ('已反馈执行，复盘待完成/待保存' if has_feedback else None)
         cards.append({**goal, 'card_id': row['id'], 'goal_status': goal['status'],
             'status': status, 'created_at': row['created_at'], 'updated_at': row['updated_at'],
             'completed_at': row['completed_at'], 'cycle_status': row['status'],
+            'review_sync_status': review_sync_status,
+            'review_sync_label': review_sync_label,
             'latest_cycle': {'ordinal': row['ordinal'], 'status': row['status']},
             'execution_outcome': execution_outcome({'record_status': row['review_status'],
                 'execution_result': row['execution_result']}) if ended else None,

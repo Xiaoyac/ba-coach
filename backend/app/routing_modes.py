@@ -9,6 +9,13 @@ ROUTER_CODE = "router_code"
 ROUTER_ONLY = "router_only"
 MODULES = frozenset(f"module_{n}" for n in range(1, 5))
 EXECUTION_MODULES = frozenset({"module_3", "module_4"})
+# Structural paths apply to every final router result, including recovery.
+ROUTER_TRANSITIONS = {
+    "module_1": frozenset({"module_1", "module_2"}),
+    "module_2": frozenset({"module_2", "module_3"}),
+    "module_3": frozenset({"module_2", "module_3", "module_4"}),
+    "module_4": frozenset({"module_2", "module_4"}),
+}
 
 
 def configured_routing_mode(memory):
@@ -116,8 +123,8 @@ async def apply_router_only_decision(state, context, decision, *, stage_owned_by
     A router decision is bound to the exact version and user-message boundary
     supplied to the model. Ownership, current role, mode and freshness are
     infrastructure checks. M3/M4 additionally require this conversation's
-    current, owned, source-confirmed execution plan; no step/completion gate
-    is added. Native card tools retain their existing stage-commit authority.
+    current, owned, source-confirmed execution plan. Structural paths are
+    validated here; business completion remains with the existing commit service. Native card tools retain their existing stage-commit authority.
     """
     from .database_v2_schema import metadata as schema
     from .models import Conversation, ConversationMessage
@@ -158,25 +165,45 @@ async def apply_router_only_decision(state, context, decision, *, stage_owned_by
             raise ValueError("router_only_decision_superseded")
         current = actual["current_module"]
         accepted = not decision.error_code and decision.target_module in MODULES
-        target = decision.target_module if accepted and not stage_owned_by_tools else current
+        path_blocked = accepted and decision.target_module not in ROUTER_TRANSITIONS.get(current, {current})
+        accepted = accepted and not path_blocked
         binding = await execution_plan_binding(db, conversation=conversation, state=visible,
             user_id=user_id, lock=True)
+        # Tool ownership in M2/M4 governs business mutations (saving/closing cards),
+        # not conversational stage transitions. Only hold M4 -> M2 while the open
+        # cycle has not yet been closed by M4 closure.
+        stage_hold = (stage_owned_by_tools and current == "module_4"
+            and accepted and decision.target_module == "module_2" and binding["ready"])
+        target = decision.target_module if accepted and not stage_hold else current
         blocked = (target in EXECUTION_MODULES or
             (accepted and decision.target_module in EXECUTION_MODULES)) and not binding["ready"]
         if blocked:
             # An erroneous proposal cannot push an unfinished M1 into M2.
             # Repair only an already-invalid execution/review stage.
             target = "module_2" if current in EXECUTION_MODULES else current
-        reasons = [binding["reason"]] if blocked else []
+        reason_code = (
+            binding["reason_code"] if blocked else
+            "router_only_transition_not_allowed" if path_blocked else
+            "stage_owned_by_tools_m4_closure_pending" if stage_hold else
+            "router_only_selected" if accepted else
+            decision.error_code or "router_only_hold"
+        )
+        reasons = ([binding["reason"]] if blocked
+            else [f"不允许从 {current} 跳转到 {decision.target_module}，保持当前阶段"] if path_blocked
+            else ["本轮复盘尚未收尾，先保留在 M4"] if stage_hold else [])
         memory = dict(actual["memory"] or {})
+        applied_row_version = actual["row_version"]
         # A mode change does not confirm or revoke any plan, recording contract
         # or review. Preserve their data and flow status exactly as persisted.
-        if not stage_owned_by_tools or target != current:
+        if not stage_owned_by_tools or target != current or blocked or path_blocked or (accepted and decision.target_module != current):
+            applied_row_version = actual["row_version"] + 1
             await db.execute(update(rt).where(rt.c.conversation_id == conversation.id).values(
                 current_module=target,
                 last_transition_reason=("router_only_execution_binding_blocked" if blocked else
+                    "router_only_transition_not_allowed" if path_blocked else
+                    "stage_owned_by_tools_m4_closure_pending" if stage_hold else
                     "router_only_selected" if accepted else "router_only_hold"),
-                row_version=actual["row_version"] + 1, updated_at=now()))
+                row_version=applied_row_version, updated_at=now()))
             conversation.revision += 1
             await db.execute(insert(schema.tables["ai_decision_logs"]), {
                 "conversation_id": conversation.id, "turn_id": str(boundary),
@@ -184,7 +211,10 @@ async def apply_router_only_decision(state, context, decision, *, stage_owned_by
                 "module_name": current, "decision_type": "router_only_decision",
                 "decision_value": {"routing_mode": ROUTER_ONLY, "from_module": current,
                     "proposed_module": decision.target_module, "applied_module": target,
-                    "source_row_version": actual["row_version"], "error_code": decision.error_code,
+                    "source_row_version": actual["row_version"],
+                    "applied_row_version": applied_row_version,
+                    "reason_code": reason_code,
+                    "error_code": decision.error_code,
                     "business_confirmation_performed": False,
                     "execution_plan_binding": binding, "block_reasons": reasons,
                     "stage_owned_by_tools": stage_owned_by_tools},
@@ -198,5 +228,14 @@ async def apply_router_only_decision(state, context, decision, *, stage_owned_by
     steps, loaded_cycle = await load_workflow(context.sessionmaker, session_id)
     return {"current_module": target, "active_cycle_id": loaded_cycle,
         "routing_mode": ROUTER_ONLY, "memory": memory, "clinical_context": clinical, "module_steps": steps,
-        "diagnostics": {"policy": ROUTER_ONLY, "block_reasons": reasons,
+        "diagnostics": {"policy": ROUTER_ONLY,
+            "proposed_module": decision.target_module,
+            "applied_module": target,
+            "stage_owned_by_tools": stage_owned_by_tools,
+            "reason_code": reason_code,
+            "source_row_version": actual["row_version"],
+            "applied_row_version": applied_row_version,
+            "active_goal_id": visible.get("active_goal_id"),
+            "active_cycle_id": visible.get("active_cycle_id"),
+            "block_reasons": reasons,
             "execution_plan_binding": binding}}

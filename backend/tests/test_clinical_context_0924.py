@@ -94,7 +94,8 @@ async def test_m4_prompt_retains_bound_versions_and_confirmation_without_gap_tas
         current_module="module_4", active_goal_id="g1", active_cycle_id="cycle"))
     await db.commit()
     lines, prompt = await prompt_for(db, "module_4")
-    plan = json.loads(next(line for line in lines if line.startswith("本周期绑定计划")).split("：", 1)[1])
+    plan = json.loads(next(line for line in lines if line.startswith("已确认的当前周期计划")).split("：", 1)[1])
+    assert plan["confirmed"] is True
     assert plan["cycle_id"] == "cycle" and plan["version_no"] == 4
     assert plan["confirmation_status"] == "confirmed" and plan["confirmation_message_id"] == 21
     review = json.loads(next(line for line in lines if line.startswith("当前周期 M4")).split("：", 1)[1])

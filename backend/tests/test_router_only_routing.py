@@ -136,13 +136,14 @@ async def test_router_only_execution_stage_requires_bound_confirmed_plan(router_
         pytest.fail("router-only must not invoke the completion/confirmation service")
     monkeypatch.setattr(turn_confirmation, "apply_pre_reply_decision", forbidden)
     result = await route_before_reply(current_turn(), ctx)
-    # Unfinished M1 is held in place rather than pushed into M2.
+    # Unfinished M1 is held in place rather than pushed into M2. M1 may only
+    # stay or move to M2, so the path check refuses before the plan binding.
     assert result["current_module"] == result["next_module"] == "module_1"
     assert (await ctx.store.get("s")).module == "module_1"
     async with maker() as db:
         runtime = (await db.execute(select(schema.tables["conversation_runtime_states"]).where(
             schema.tables["conversation_runtime_states"].c.conversation_id == 1))).mappings().one()
-        assert runtime["last_transition_reason"] == "router_only_execution_binding_blocked"
+        assert runtime["last_transition_reason"] == "router_only_transition_not_allowed"
         logs = (await db.execute(select(schema.tables["ai_decision_logs"]))).mappings().all()
         assert len(logs) == 1
         value = logs[0]["decision_value"]
@@ -213,8 +214,9 @@ async def test_risk_takes_precedence_without_router_or_module_change(router_only
 
 
 # An unconfirmed plan cannot open M3/M4; an invalid execution stage repairs to M2.
+# M4 may not jump to M1, so it too is repaired to M2.
 @pytest.mark.parametrize("current,target,applied", [("module_2", "module_3", "module_2"),
-    ("module_3", "module_4", "module_2"), ("module_4", "module_1", "module_1")])
+    ("module_3", "module_4", "module_2"), ("module_4", "module_1", "module_2")])
 async def test_router_only_keeps_existing_unconfirmed_business_records_intact(router_only_db, provider, current, target, applied):
     ctx, maker = router_only_db
     rt, goals, plans, cycles, progress = [schema.tables[name] for name in (
