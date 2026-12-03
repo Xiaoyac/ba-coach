@@ -1177,14 +1177,22 @@ async def risk_gate_node(state: AgentState, runtime: Runtime[GraphContext], writ
         return {"risk": None, "telemetry": telemetry}
 
     started = perf_counter()
+    history = state.get("history") or []
+    context_turns: list[tuple[str, str]] = []
+    for msg in history[-6:]:
+        role = getattr(msg, "role", None) or (msg.get("role") if isinstance(msg, dict) else None)
+        content = getattr(msg, "content", None) or (msg.get("content") if isinstance(msg, dict) else None)
+        if role in ("user", "assistant") and isinstance(content, str) and content.strip():
+            context_turns.append((role, content.strip()[:400]))
     try:
         async with risk_provider(runtime.context.router_provider, runtime.context.settings) as screener:
             raw, completion = await track_call('risk_gate', assess_risk_detailed(
-                screener, user_message=state["user_input"],
+                screener, user_message=state["user_input"], context_turns=context_turns or None,
             ), model=routing_model(screener))
         risk = coerce(RISK_SPECS, raw)
         valid_risk_result = (bool(completion.text) and risk.get("risk_status") in (0, 1)
                              and completion.finish_reason in (None, "stop"))
+        diverted = bool(valid_risk_result and risk.get("risk_status") == 1)
         if runtime.context.sessionmaker is not None:
             # This write is local and tiny; keeping it in the already-blocking
             # safety gate avoids racing the main transcript transaction on
@@ -1201,7 +1209,15 @@ async def risk_gate_node(state: AgentState, runtime: Runtime[GraphContext], writ
                     request_id=completion.request_id,
                     finish_reason=completion.finish_reason,
                     error_code=None if valid_risk_result else "invalid_risk_result",
-                    prompt_version=hashlib.sha256(b"risk_gate_v1").hexdigest()[:16],
+                    prompt_version=hashlib.sha256(b"risk_gate_v2").hexdigest()[:16],
+                    event_metadata={
+                        "user_message_id": state.get("user_message_id"),
+                        "raw_risk_status": risk.get("risk_status"),
+                        "raw_text": (completion.text or "")[:500],
+                        "valid_risk_result": valid_risk_result,
+                        "diverted": diverted,
+                        "context_turn_count": len(context_turns),
+                    },
             )
     except Exception as exc:  # noqa: BLE001 — fail closed with a retry notice
         logger.exception("risk gate failed; ordinary conversation blocked")
@@ -1587,10 +1603,22 @@ async def _extract_module_data(
                 source_text=next((m.content for m in reversed(evidence_messages or []) if m.role == "user"), None))
         transcript += "\n\n活动归属候选（只读数据库事实，不代表本轮已执行）：\n" + json.dumps(candidates, ensure_ascii=False)
         transcript += "\n" + ATTRIBUTION_SCHEMA
-    raw, completion = await track_call("clinical_extraction", extract_module_record_detailed(
-        provider, module=module, transcript=transcript, max_tokens=max_tokens
-    ), model=routing_model(provider))
+    attempts = 0
+    raw, completion = {}, None
+    while attempts < 2:
+        attempts += 1
+        raw, completion = await track_call("clinical_extraction", extract_module_record_detailed(
+            provider, module=module, transcript=transcript, max_tokens=max_tokens
+        ), model=routing_model(provider))
+        if completion.extraction_error_code not in {"empty_completion", "extraction_invalid_json", "extraction_not_object"}:
+            break
     data = None if completion.extraction_error_code else coerce(MODULE_SPECS[module], raw)
+    failure_classification = (
+        "model_empty_completion" if completion.extraction_error_code == "empty_completion"
+        else "model_invalid_json" if completion.extraction_error_code in {"extraction_invalid_json", "extraction_not_object"}
+        else "no_extracted_fields" if data == {}
+        else "completed"
+    )
     if data is not None and module == "module_2":
         from ..temporal_evidence import normalize_plan_time
         data = normalize_plan_time(data, evidence_messages, timezone_name="Asia/Shanghai",
@@ -1621,6 +1649,8 @@ async def _extract_module_data(
         ).hexdigest()[:16],
         event_metadata={"module": module,
             "extraction_status": "failed" if data is None else "completed" if data else "empty",
+            "failure_classification": failure_classification,
+            "attempts": attempts,
             "json_repair": completion.extraction_repair,
             **({"contract_version": data["m1_contract"]["version"],
             "contract_path": data["m1_contract"]["path"], "missing_fields": data["m1_contract"]["missing_fields"],
@@ -1654,6 +1684,26 @@ async def _extract_and_persist_module(
         # Do not turn an empty/invalid extraction into a nominally successful
         # source write by adding bookkeeping keys first.  In V2 that would
         # otherwise make a stale draft look fresh after a correction.
+        if data is None:
+            logger.warning("clinical extraction failed for %s (%s…); marking pending recovery", module, subject_id[:8])
+            if session_id and sessionmaker is not None:
+                from ..database_v2_schema import metadata as schema
+                from ..models import Conversation
+                from sqlalchemy import select, update
+                async with sessionmaker() as db:
+                    conv_id = await db.scalar(select(Conversation.id).where(Conversation.session_id == session_id, Conversation.subject_id == subject_id))
+                    if conv_id is not None:
+                        rt = schema.tables["conversation_runtime_states"]
+                        row = (await db.execute(select(rt.c.memory).where(rt.c.conversation_id == conv_id))).one_or_none()
+                        if row is not None:
+                            mem = dict(row.memory or {})
+                            mem["pending_extraction_recovery"] = {
+                                "module": module, "cycle_id": cycle_id,
+                                "assistant_message_id": evidence_turn_id, "status": "failed_pending_recovery",
+                            }
+                            await db.execute(update(rt).where(rt.c.conversation_id == conv_id).values(memory=mem))
+                            await db.commit()
+            return
         if not data:
             logger.info("clinical: nothing extractable for %s (%s…)", module, subject_id[:8])
             return

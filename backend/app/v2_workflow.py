@@ -1072,10 +1072,15 @@ async def clinical_context(maker, user_id, session_id):
                 plans = schema.tables["module_two_record"]
                 plan = (await db.execute(select(plans).where(plans.c.id == cycle["module_two_record_id"], plans.c.goal_id == goal["id"]))).mappings().one_or_none()
                 if plan:
-                    lines.append("本周期绑定计划（后台已存版本，不自动代表正在讨论的修改；draft 是未确认草稿）：" + json.dumps({
+                    is_confirmed = plan["record_status"] == "confirmed" and plan["confirmation_status"] == "confirmed"
+                    label = ("已确认的当前周期计划（后台已存版本，不自动代表正在讨论的新修改）："
+                        if is_confirmed else
+                        "本周期计划草稿（未确认，不等于已确认计划）：")
+                    lines.append(label + json.dumps({
                         "source": "module_two_record", "record_id": plan["id"],
                         "goal_id": goal["id"], "cycle_id": cycle["id"],
                         "binding_source": "pa_cycles.module_two_record_id",
+                        "confirmed": is_confirmed,
                         "version_no": plan["version_no"], "record_status": plan["record_status"],
                         "confirmation_status": plan["confirmation_status"],
                         "confirmation_message_id": plan["confirmation_message_id"],
@@ -1083,9 +1088,39 @@ async def clinical_context(maker, user_id, session_id):
                         "values": {k: plan[k] for k in ("activity_content", "schedule_text", "location",
                             "duration_minutes", "companion", "potential_barriers", "barrier_coping_plan")},
                     }, ensure_ascii=False))
-            # Draft rows are goal-scoped, without a durable source-session or
-            # cycle link. A latest-draft query here could borrow another
-            # conversation's changes; only project an explicitly bound row.
+                # Surface any newer unconfirmed draft on the same goal separately
+                # so the model never confuses a new proposal with the old confirmed plan.
+                newer_draft = (await db.execute(select(plans).where(
+                    plans.c.goal_id == goal["id"], plans.c.record_status == "draft",
+                    plans.c.id != cycle["module_two_record_id"])
+                    .order_by(plans.c.version_no.desc(), plans.c.id.desc()).limit(1))).mappings().one_or_none()
+                if newer_draft:
+                    lines.append("正在协商的新计划草稿（未确认，不能借用旧计划的确认状态）：" + json.dumps({
+                        "source": "module_two_record", "record_id": newer_draft["id"],
+                        "goal_id": goal["id"], "confirmed": False, "saved": True,
+                        "version_no": newer_draft["version_no"], "record_status": newer_draft["record_status"],
+                        "values": {k: newer_draft[k] for k in ("activity_content", "schedule_text", "location",
+                            "duration_minutes", "companion", "potential_barriers", "barrier_coping_plan")},
+                    }, ensure_ascii=False))
+            # Check for any unsaved/confirming goal card draft on this conversation.
+            if context_conversation:
+                from .goal_card_interaction import current_card
+                from .pa_card_tools import ToolRejected
+                try:
+                    card = await current_card(db, context_conversation)
+                except ToolRejected:
+                    card = None
+                if card and card.get("phase") in ("formulating", "confirming") and card.get("fields"):
+                    lines.append("当前会话卡片表单草稿（未确认，以真实确认状态为准）：" + json.dumps({
+                        "source": "goal_card_interaction", "card_id": card["id"],
+                        "phase": card["phase"], "confirmed": False,
+                        "goal_id": card.get("goal_id"), "plan_id": card.get("plan_id"),
+                        "fields": card["fields"],
+                    }, ensure_ascii=False))
+            pending_recovery = (state.get("memory") or {}).get("pending_extraction_recovery")
+            if isinstance(pending_recovery, dict):
+                lines.append("后台抽取待恢复提示（上轮结构化保存未完成，不得声称已保存或已确认）："
+                    + json.dumps(pending_recovery, ensure_ascii=False))
             if not plan:
                 lines.append("后台计划绑定状态：" + json.dumps({
                     "source": "conversation_runtime_states/pa_cycles", "goal_id": goal["id"],

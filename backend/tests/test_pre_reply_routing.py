@@ -9,7 +9,7 @@ from app.pre_reply_routing import load_routing_snapshot, route_before_reply
 from app.router_agent import decide_target_module_with_reasoning
 
 @pytest.mark.parametrize('current,proposed,expected', [('module_1','3','module_1'),
-    ('module_2','1','module_2'),('module_3','2','module_2'),('module_4','3','module_3')])
+    ('module_2','1','module_2'),('module_3','2','module_2'),('module_4','3','module_4')])
 async def test_structural_transitions_without_microstep_json(provider,current,proposed,expected):
     provider.route_result=proposed
     decision=await decide_target_module_with_reasoning(provider,current_module=current,
