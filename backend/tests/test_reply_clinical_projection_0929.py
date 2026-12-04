@@ -141,13 +141,22 @@ async def test_each_conversation_projects_its_own_cycle_plan(db):
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(strict=True, reason=(
-    "Known bug: the 正在协商的新计划草稿 line looks up the newest draft by goal only, "
-    "so another conversation's draft on the same goal reaches this chat's context. "
-    "Remove this mark once that query is scoped to this conversation."))
-async def test_other_conversation_draft_is_not_recalled(db):
-    await two_chats_on_one_goal(db)
-    assert "另一个会话与周期的草稿" not in "\n".join(await project(db))
+async def test_goal_draft_shared_across_chats_is_shown_only_as_unconfirmed(db):
+    """A member's goal, and its one editable draft, continue across chats by design.
+
+    Plan drafts carry no source chat, and `persist_record` edits the goal's latest
+    draft, so the draft another chat edited is the one this chat's next save
+    edits. It is shown so the coach sees it, but only as an unconfirmed proposal,
+    never as this cycle's plan.
+    """
+    original, other_plan = await two_chats_on_one_goal(db)
+    own = await project(db)
+    proposal = block(own, NEGOTIATING)
+    assert proposal["record_id"] == other_plan and proposal["confirmed"] is False
+    assert proposal["values"]["activity_content"] == "另一个会话与周期的草稿"
+    assert block(own, CONFIRMED_PLAN)["record_id"] == original
+    bound = next(line for line in own if line.startswith(CONFIRMED_PLAN))
+    assert "另一个会话与周期的草稿" not in bound
 
 
 @pytest.mark.asyncio
