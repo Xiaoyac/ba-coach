@@ -432,6 +432,10 @@ class PACardTools:
                 from .goal_contract import difficulty_values
                 messages=await self.evidence(db,conversation.id)
                 verified=difficulty_values(data,messages)
+                for key in ('difficulty_rating','difficulty_original'):
+                    # A score read from the user's own words replaces the extractor's number.
+                    if key in data and verified.get(key) is not None:
+                        data[key]=verified[key]
                 invalid=[k for k in ('difficulty_rating','difficulty_original') if k in data and verified.get(k)!=data[k]]
                 if invalid:
                     raise ToolRejected('invalid_difficulty_source: 评分须有真实用户原文，score_text只含数字如4，不含分；请修正参数引用，不要重问用户')
@@ -469,6 +473,12 @@ class PACardTools:
                         raise ToolRejected(reason or 'goal_creation_not_applied')
                     _,state=await runtime_for(db,self.session_id)
                     data.pop('core_goal_choice',None)
+                    if diagnostics.get('goal_creation',{}).get('status')=='created':
+                        # The new plan holds the user's own words for the activity;
+                        # this same save must not replace them with a tidied name.
+                        plans=schema.tables['module_two_record']
+                        data['target_activity_content']=await db.scalar(
+                            select(plans.c.activity_content).where(plans.c.id==created['plan_id']))
             summary={'call_id':call_id,'text':args['summary'].strip()} if name=='close_pa_card' else None
             if not state['active_cycle_id']:raise ToolRejected('no_active_cycle')
             record_id=await persist_record(self.maker,module=self.module,user_id=self.user_id,data=data,

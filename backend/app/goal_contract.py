@@ -122,11 +122,11 @@ def proposal_evidence(raw, messages, activity):
         sources.append(previous.content or "")
     if not any(phrase in content for content in sources):
         return None
-    # Keep the literal activity chosen by the user. An unconfirmed later
-    # assistant card cannot expand it into another activity.
+    # Keep the literal activity chosen by the user. The extractor may tidy the
+    # wording (、 for ，还有) or take it from an unconfirmed later card; whenever
+    # its name is not in the user's own message, the source-checked quote is
+    # kept instead. A reworded name never rejects the user's real choice.
     normalized = activity.strip()
-    if normalized not in source.content and phrase not in normalized and normalized not in phrase:
-        return None
     source_activity = normalized if normalized in source.content else phrase
     direction, direction_quote = text(raw.get("long_term_direction")), text(raw.get("direction_quote"), 2000)
     # The AI may write the direction itself (e.g. one the user agreed to);
@@ -150,6 +150,37 @@ _SCORE_WORDS = {0: ("0", "零", "〇"), 1: ("1", "一"), 2: ("2", "二", "两"),
                 3: ("3", "三"), 4: ("4", "四"), 5: ("5", "五"),
                 6: ("6", "六"), 7: ("7", "七"), 8: ("8", "八"),
                 9: ("9", "九"), 10: ("10", "十")}
+_HAN_DIGITS = "零〇一二两三四五六七八九十百"
+
+
+def _standalone(word, quote):
+    """``word`` occurs in ``quote`` as a whole number (a 4 is not borrowed from 14/40)."""
+    edge = r"\d" if word.isdigit() else _HAN_DIGITS + r"\d"
+    return re.search(rf"(?<![{edge}]){re.escape(word)}(?![{edge}])", quote)
+
+
+def _states_score(quote, score, score_text):
+    """The extractor's number and its ``score_text`` are literally in the user's quote."""
+    if type(score) is not int or score not in _SCORE_WORDS or score_text not in _SCORE_WORDS[score]:
+        return False
+    return bool(_standalone(score_text, quote))
+
+
+def _quoted_score(quote):
+    """The one 0–10 score written as "N分" in the user's quote, or None.
+
+    "分钟" is a duration, not a score. The Chinese 十 is left out because
+    "十分" also means "very". Two different scores in one quote are ambiguous.
+    """
+    found = {}
+    for value, words in _SCORE_WORDS.items():
+        for word in words:
+            if word == "十":
+                continue
+            edge = r"\d" if word.isdigit() else _HAN_DIGITS + r"\d"
+            if re.search(rf"(?<![{edge}]){re.escape(word)}(?![{edge}])\s*分(?!钟)", quote):
+                found[value] = word
+    return next(iter(found.items())) if len(found) == 1 else None
 
 
 def difficulty_values(data, messages, *, existing=None):
@@ -169,21 +200,22 @@ def difficulty_values(data, messages, *, existing=None):
     for kind, field in (("rating", "difficulty_rating"), ("original", "difficulty_original")):
         score = data.get(field)
         reference = raw.get(kind)
+        if kind == "rating" and not isinstance(reference, dict) and isinstance(raw.get("quote"), str):
+            # The extractor sometimes flattens the rating's source into the evidence itself.
+            reference = {key: raw[key] for key in ("message_id", "quote") if key in raw}
         source = source_reference(reference, messages)
-        if type(score) is not int or score not in _SCORE_WORDS or source is None:
+        if source is None:
             continue
-        if kind == "original" and score < 6:
-            continue
-        score_text = reference.get("score_text")
         quote = reference["quote"]
-        if score_text not in _SCORE_WORDS[score] or score_text not in quote:
-            continue
-        # Numeric boundaries prevent a 4 from being borrowed from 14/40.
-        if score_text.isdigit() and not re.search(r"(?<!\d)" + re.escape(score_text) + r"(?!\d)", quote):
-            continue
-        if not score_text.isdigit() and not re.search(
-                r"(?<![零〇一二两三四五六七八九十百\d])" + re.escape(score_text)
-                + r"(?![零〇一二两三四五六七八九十百\d])", quote):
+        score_text = reference.get("score_text")
+        if not _states_score(quote, score, score_text):
+            # The number is the user's own: read it from their words instead
+            # of rejecting an extractor that mistyped the integer or its text.
+            stated = _quoted_score(quote)
+            if stated is None:
+                continue
+            score, score_text = stated
+        if kind == "original" and score < 6:
             continue
         values[field] = score
         verified[kind] = {"value": score, "message_id": source.id,

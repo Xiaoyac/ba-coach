@@ -205,8 +205,9 @@ async def test_loop_budget_prevents_unbounded_queries():
 
 async def test_bad_score_parameter_rejected_before_any_write(goal_api):
     _,db,_=goal_api;await setup_turn(db,'改成五分钟，难度3分');tool=executor(db)
+    # The quoted words state no score ("五分钟" is a duration), so nothing can be read.
     result=await tool.execute(call('save_pa_card',{'state_version':await version(tool),'data':{
-        'difficulty_rating':3,'difficulty_evidence':{'rating':{'message_id':21,'quote':'难度3分','score_text':'3分'}}}}))
+        'difficulty_rating':3,'difficulty_evidence':{'rating':{'message_id':21,'quote':'改成五分钟','score_text':'3'}}}}))
     assert result['status']=='blocked' and 'invalid_difficulty_source' in result['reason']
     await db.rollback();assert await db.scalar(select(schema.tables['module_two_record'].c.difficulty_rating))==4
 
@@ -292,6 +293,23 @@ async def test_new_card_source_validation_and_idempotent_create(goal_api):
     assert result['saved_draft']['difficulty_rating']==4
     assert (await tool.execute(command))['replayed']
     await db.rollback();assert await db.scalar(select(func.count()).select_from(schema.tables['module_two_record']))==1
+
+async def test_new_card_keeps_user_words_when_the_model_tidies_name_and_score(goal_api):
+    """The 12/06 failure: a tidied activity name and a mistyped score rejected every save."""
+    from sqlalchemy import update
+    _,db,_=goal_api
+    text='我想打扫房间，还有整理物品，就6分，难在动起来'
+    await db.execute(update(schema.tables['conversation_runtime_states']).where(schema.tables['conversation_runtime_states'].c.conversation_id==1).values(current_module='module_2'))
+    await db.execute(insert(ConversationMessage),{'id':21,'conversation_id':1,'position':1,'role':'user','content':text});await db.commit()
+    tool=executor(db);v=await version(tool)
+    data={'target_activity_content':'打扫房间、整理物品','schedule_text':'等会儿',
+          'difficulty_rating':5,'difficulty_evidence':{'message_id':21,'quote':'就6分，难在动起来'},
+          'goal_proposal':{'selection_status':'selected','selection_role':'core','goal_kind':'primary',
+              'selection_message_id':21,'selection_quote':text,'activity_quote':'打扫房间，还有整理物品'}}
+    result=await tool.execute(call('save_pa_card',{'state_version':v,'data':data}))
+    assert result['status']=='draft_saved',result
+    assert result['saved_draft']['activity_content']=='打扫房间，还有整理物品'
+    assert result['saved_draft']['difficulty_rating']==6
 
 @pytest.mark.parametrize('choice',['replace','additional'])
 async def test_explicit_core_choice_preserves_old_plan(goal_api,choice):

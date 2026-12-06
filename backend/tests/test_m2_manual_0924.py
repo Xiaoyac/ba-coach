@@ -67,7 +67,7 @@ def test_final_difficulty_must_be_integer_at_most_five(value):
     assert "difficulty_rating" in missing_plan_fields(complete_plan(difficulty_rating=value))
 
 
-@pytest.mark.parametrize("case", ["assistant", "invented", "wrong_number", "inferred", "out_of_range"])
+@pytest.mark.parametrize("case", ["assistant", "invented", "inferred"])
 def test_model_cannot_supply_or_invent_user_difficulty(case):
     data = scoring()
     if case == "assistant":
@@ -75,13 +75,34 @@ def test_model_cannot_supply_or_invent_user_difficulty(case):
         data["difficulty_rating"] = 5
     elif case == "invented":
         data["difficulty_evidence"]["rating"]["message_id"] = 999
-    elif case == "wrong_number":
-        data["difficulty_rating"] = 3
-    elif case == "inferred":
-        data["difficulty_evidence"]["rating"]["score_text"] = "容易"
     else:
-        data["difficulty_rating"] = 11
+        # A quote without a stated number cannot be turned into a score.
+        data["difficulty_evidence"]["rating"] = {"message_id": 3, "quote": "调整以后", "score_text": "容易"}
     assert difficulty_values(data, score_messages())["difficulty_rating"] is None
+
+
+@pytest.mark.parametrize("model_score", [3, 11, None])
+def test_user_number_replaces_the_extractor_number(model_score):
+    data = scoring()
+    data["difficulty_rating"] = model_score
+    values = difficulty_values(data, score_messages())
+    assert values["difficulty_rating"] == 4
+    assert values["difficulty_evidence"]["rating"]["score_text"] == "4"
+
+
+def test_score_is_read_from_a_flattened_source_as_stored_on_12_06():
+    messages = [SimpleNamespace(id=7, position=7, role="user", conversation_id=2, content="就6分，难在动起来")]
+    for evidence in ({"rating": 6, "message_id": 7, "quote": "就6分，难在动起来"},
+                     {"message_id": 7, "quote": "就6分，难在动起来"}):
+        values = difficulty_values({"difficulty_rating": 5, "difficulty_evidence": evidence}, messages)
+        assert values["difficulty_rating"] == 6 and values["difficulty_evidence"]["rating"]["message_id"] == 7
+
+
+@pytest.mark.parametrize("text", ["散步十分钟就好", "十分困难", "原来8分，现在3分", "两分钟"])
+def test_no_score_is_read_from_durations_intensifiers_or_two_numbers(text):
+    messages = [SimpleNamespace(id=7, position=7, role="user", conversation_id=2, content=text)]
+    data = {"difficulty_rating": 1, "difficulty_evidence": {"rating": {"message_id": 7, "quote": text}}}
+    assert difficulty_values(data, messages)["difficulty_rating"] is None
 
 
 def test_raw_score_cannot_write_database_without_source_validation():

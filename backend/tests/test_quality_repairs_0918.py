@@ -90,12 +90,24 @@ def test_goal_accepts_grounded_normalized_activity_content():
     assert result["source_activity"] == "小区平路慢走五分钟"
 
 
-def test_goal_rejects_ungrounded_normalized_activity_content():
+def test_goal_keeps_the_user_activity_over_an_ungrounded_name():
+    """A name the user never said is not stored; the user's own words are."""
     body = "我选择散步。"
     messages = [SimpleNamespace(id=2, position=2, role="user", content=body,
                                 conversation_id=7)]
-    assert proposal_evidence({"selection_status": "selected", "selection_role": "core", "goal_kind": "secondary", "selection_quote": "我选择散步",
-        "activity_quote": "散步"}, messages, "每天游泳三十分钟") is None
+    result = proposal_evidence({"selection_status": "selected", "selection_role": "core", "goal_kind": "secondary", "selection_quote": "我选择散步",
+        "activity_quote": "散步"}, messages, "每天游泳三十分钟")
+    assert result and result["source_activity"] == "散步"
+
+
+def test_goal_tidied_name_falls_back_to_the_user_words():
+    """A punctuation tidy-up of the user's choice once blocked the whole card."""
+    body = "打扫房间，还有整理物品，这个很花时间，一般就要两小时"
+    messages = [SimpleNamespace(id=2, position=2, role="user", content=body, conversation_id=7)]
+    result = proposal_evidence({"selection_status": "selected", "selection_role": "core", "goal_kind": "primary",
+        "selection_quote": body, "activity_quote": "打扫房间，还有整理物品"}, messages, "打扫房间、整理物品")
+    assert result and result["source_activity"] == "打扫房间，还有整理物品"
+    assert result["source_message_id"] == 2
 
 
 def test_goal_selection_can_be_confirmed_after_later_plan_detail_turns():
