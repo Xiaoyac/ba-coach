@@ -14,19 +14,18 @@ from sqlalchemy import case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from ..birth_years import age_from_year
-from ..clinical_store import set_values
 from ..db import get_db
 from ..identity import CallerIdentity, require_admin
 from ..models import (
-    MEASURE_FIELDS, AccountSettings, ActivityLog, AssessmentEntry, DailyMeasurement, ProfileExtension,
+    MEASURE_FIELDS, AccountSettings, ActivityLog, AssessmentEntry, DailyMeasurement,
     QuestionnaireResponse, ResearchParticipant, STATUS_COMPLETED, UserAccount,
 )
 from ..models_business import UserProfile
 from ..questionnaires import admin_detail, admin_summary, research_key
-from ..supporters import effective_supporters
+from ..schemas import ProfileOut
 from .assessment import _to_out, revision_history
 from .daily_measurement import to_out as measurement_out
+from .profile import load_profile
 
 router = APIRouter(prefix='/admin/assessments', tags=['admin-assessments'], dependencies=[Depends(require_admin)])
 logger = logging.getLogger(__name__)
@@ -436,21 +435,28 @@ def _research_order(research_id: str, account_id: int):
     return (not research_id.isdigit(), int(research_id) if research_id.isdigit() else 0, research_id, account_id)
 
 
-def _profile_row(account, supporters, width: int) -> list:
-    profile, extension = account.UserProfile, account.ProfileExtension
-    window = None
-    if extension is not None and extension.reminder_start_minute is not None and extension.reminder_end_minute is not None:
-        start, end = extension.reminder_start_minute, extension.reminder_end_minute
-        window = f'{start // 60:02d}:{start % 60:02d}-{end // 60:02d}:{end % 60:02d}'
-    birth_year = profile.birth_year if profile else None
+async def _participant_profile(db: AsyncSession, subject_id: str) -> ProfileOut | None:
+    """The participant's own 我的档案, or None when the account has no profile row."""
+    try:
+        return await load_profile(db, subject_id)
+    except HTTPException:
+        return None
+
+
+def _profile_row(account, profile: ProfileOut | None, width: int) -> list:
+    if profile is None:  # the account's own columns only
+        return [account.research_id, account.profile_uuid, account.username, None, _beijing(account.created_at)] + [
+            None] * (len(PROFILE_HEADER) - 6) + [0] + [None] * (width * len(SUPPORTER_PARTS))
+    window = profile.reminder_window
+    supporters = profile.supporters
     values = [
-        account.research_id, account.profile_uuid, account.username, profile and profile.nickname,
-        _beijing(account.created_at), birth_year,
-        age_from_year(birth_year) if birth_year else profile and profile.age,
-        profile and profile.living_status,
-        *('、'.join(set_values(getattr(profile, name, None))) for name in ('physical_condition', 'behavior_taboo', 'content_taboo')),
-        *(getattr(profile, name, None) for name in ('activity_environment', 'activity_social', 'activity_intensity', 'reminder_frequency')),
-        window or (profile and profile.reminder_time_slot), len(supporters),
+        account.research_id, account.profile_uuid, account.username, profile.nickname,
+        _beijing(account.created_at), profile.birth_year, profile.age, profile.living_status,
+        *('、'.join(getattr(profile, name)) for name in ('physical_condition', 'behavior_taboo', 'content_taboo')),
+        *(getattr(profile, name) for name in ('activity_environment', 'activity_social', 'activity_intensity', 'reminder_frequency')),
+        (f'{window.start_minute // 60:02d}:{window.start_minute % 60:02d}-'
+         f'{window.end_minute // 60:02d}:{window.end_minute % 60:02d}') if window else profile.reminder_time_slot,
+        len(supporters),
     ]
     for index in range(width):
         person = supporters[index] if index < len(supporters) else None
@@ -487,14 +493,14 @@ async def export_participants(caller: CallerIdentity = Depends(require_admin), d
     """One workbook: 用户档案 (one row per participant) and 每日测量 (one row per saved day).
 
     A participant is an ordinary account with a 被试编号; the inner joins on
-    research_participants drop everyone else from both sheets.
+    research_participants drop everyone else from both sheets. Each profile is
+    read exactly as 我的档案 reads it (`load_profile`), never from the legacy
+    `user_profile` columns, which production's v2 schema does not have.
     """
     accounts = (await db.execute(_ordinary_users(select(
         UserAccount.id, UserAccount.profile_uuid, UserAccount.username, UserAccount.created_at,
-        UserProfile, ProfileExtension, ResearchParticipant.research_id,
-    )).join(ResearchParticipant, ResearchParticipant.account_id == UserAccount.id)
-        .outerjoin(UserProfile, UserProfile.uuid == UserAccount.profile_uuid)
-        .outerjoin(ProfileExtension, ProfileExtension.profile_uuid == UserAccount.profile_uuid))).all()
+        ResearchParticipant.research_id,
+    )).join(ResearchParticipant, ResearchParticipant.account_id == UserAccount.id))).all()
     accounts.sort(key=lambda row: _research_order(row.research_id, row.id))
     measurements = (await db.execute(_ordinary_users(select(DailyMeasurement, UserAccount.id))
         .join(ResearchParticipant, ResearchParticipant.account_id == UserAccount.id)
@@ -503,11 +509,10 @@ async def export_participants(caller: CallerIdentity = Depends(require_admin), d
     if len(measurements) > PARTICIPANT_EXPORT_LIMIT:
         raise HTTPException(422, f'每日测量超过 {PARTICIPANT_EXPORT_LIMIT} 条，无法一次导出，请改用「筛选与导出」分段导出')
 
-    supporters = [effective_supporters(row.UserProfile, row.ProfileExtension) if row.UserProfile else []
-                  for row in accounts]
-    width = max([2, *(len(people) for people in supporters)])
+    profiles = [await _participant_profile(db, row.profile_uuid) for row in accounts]
+    width = max([2, *(len(profile.supporters) for profile in profiles if profile)])
     profile_header = PROFILE_HEADER + [f'支持者{n}·{part}' for n in range(1, width + 1) for part in SUPPORTER_PARTS]
-    profile_rows = [_profile_row(row, people, width) for row, people in zip(accounts, supporters)]
+    profile_rows = [_profile_row(row, profile, width) for row, profile in zip(accounts, profiles)]
 
     position = {row.id: index for index, row in enumerate(accounts)}
     research_ids = {row.id: row.research_id for row in accounts}
