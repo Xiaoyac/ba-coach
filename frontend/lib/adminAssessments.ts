@@ -105,6 +105,38 @@ export async function fetchAdminMeasurementUsers(query: string, offset: number, 
   }));
   return response.json();
 }
+// Imported research questionnaires (R4 前测), keyed by 研究编号. Read-only.
+export type QuestionnaireAccount = { subject_id: string; username: string | null; nickname: string | null; research_id: string };
+export type QuestionnaireScores = { gad7: number | null; pss4: number | null; who5_percent: number | null; swls: number | null; attention_checks_passed: boolean };
+export type AdminQuestionnaire = {
+  id: number;
+  instrument: string;
+  research_id: string;
+  submitted_at: string | null;
+  scores: QuestionnaireScores;
+  account: QuestionnaireAccount | null;
+};
+export type QuestionnaireAnswer = { item: string; code: number | null; label: string | null };
+export type AdminQuestionnaireDetail = AdminQuestionnaire & {
+  sections: { key: string; title: string; items: QuestionnaireAnswer[] }[];
+  attention_checks: (QuestionnaireAnswer & { passed: boolean })[];
+  score_items: { key: string; label: string; range: string; value: number | null }[];
+};
+export type AdminQuestionnairePage = { items: AdminQuestionnaire[]; total: number; linked: number };
+
+export async function fetchAdminQuestionnaires(query: string, signal: AbortSignal): Promise<AdminQuestionnairePage> {
+  const response = await checked(await fetch(`${API_BASE}/api/admin/assessments/questionnaires?${new URLSearchParams({ query })}`, {
+    headers: apiHeaders(), signal, cache: 'no-store',
+  }));
+  return response.json();
+}
+export async function fetchAdminQuestionnaire(id: number, signal: AbortSignal): Promise<AdminQuestionnaireDetail> {
+  const response = await checked(await fetch(`${API_BASE}/api/admin/assessments/questionnaires/${id}`, {
+    headers: apiHeaders(), signal, cache: 'no-store',
+  }));
+  return response.json();
+}
+
 export async function fetchAdminUserMeasurements(subjectId: string, signal: AbortSignal): Promise<AdminUserMeasurements> {
   const response = await checked(await fetch(`${API_BASE}/api/admin/assessments/measurements/users/${encodeURIComponent(subjectId)}`, {
     headers: apiHeaders(), signal, cache: 'no-store',

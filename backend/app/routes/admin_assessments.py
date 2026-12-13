@@ -14,10 +14,11 @@ from sqlalchemy.orm import selectinload
 from ..db import get_db
 from ..identity import CallerIdentity, require_admin
 from ..models import (
-    MEASURE_FIELDS, AccountSettings, ActivityLog, AssessmentEntry, DailyMeasurement, ResearchParticipant,
-    STATUS_COMPLETED, UserAccount,
+    MEASURE_FIELDS, AccountSettings, ActivityLog, AssessmentEntry, DailyMeasurement, QuestionnaireResponse,
+    ResearchParticipant, STATUS_COMPLETED, UserAccount,
 )
 from ..models_business import UserProfile
+from ..questionnaires import admin_detail, admin_summary, research_key
 from .assessment import _to_out, revision_history
 from .daily_measurement import to_out as measurement_out
 
@@ -223,6 +224,47 @@ async def list_user_measurements(subject_id: str, response: Response, db: AsyncS
     rows = (await db.scalars(select(DailyMeasurement).where(DailyMeasurement.subject_id == subject_id)
         .order_by(DailyMeasurement.recorded_on.desc(), DailyMeasurement.id.desc()))).all()
     return {'subject_id': subject_id, 'items': [measurement_out(row) for row in rows], 'total': len(rows)}
+
+
+async def _accounts_by_research_key(db: AsyncSession) -> dict[str, dict]:
+    rows = (await db.execute(
+        select(ResearchParticipant.research_id, UserAccount.profile_uuid, UserAccount.username, UserProfile.nickname)
+        .join(UserAccount, UserAccount.id == ResearchParticipant.account_id)
+        .outerjoin(UserProfile, UserProfile.uuid == UserAccount.profile_uuid))).all()
+    return {research_key(row.research_id): {'subject_id': row.profile_uuid, 'username': row.username,
+                                           'nickname': row.nickname, 'research_id': row.research_id}
+            for row in rows}
+
+
+@router.get('/questionnaires')
+async def list_questionnaires(response: Response, query: str = Query('', max_length=64),
+                              db: AsyncSession = Depends(get_db)):
+    """Every imported questionnaire response (tens of rows per cohort, so unpaged)."""
+    response.headers['Cache-Control'] = 'no-store'
+    accounts = await _accounts_by_research_key(db)
+    rows = (await db.scalars(select(QuestionnaireResponse))).all()
+    needle = query.strip().lower()
+
+    def searchable(row):
+        account = accounts.get(row.research_key) or {}
+        return [row.research_id, account.get('username') or '', account.get('nickname') or '']
+
+    def order(row):  # numeric 研究编号 in numeric order, then anything else
+        key = row.research_key
+        return (row.instrument, not key.isdigit(), int(key) if key.isdigit() else 0, key)
+
+    items = [admin_summary(row, accounts.get(row.research_key)) for row in sorted(rows, key=order)
+             if not needle or any(needle in text.lower() for text in searchable(row))]
+    return {'items': items, 'total': len(items), 'linked': sum(1 for item in items if item['account'])}
+
+
+@router.get('/questionnaires/{response_id}')
+async def questionnaire_detail(response_id: int, response: Response, db: AsyncSession = Depends(get_db)):
+    response.headers['Cache-Control'] = 'no-store'
+    row = await db.get(QuestionnaireResponse, response_id)
+    if row is None:
+        raise HTTPException(404, '问卷不存在。', headers={'Cache-Control': 'no-store'})
+    return admin_detail(row, (await _accounts_by_research_key(db)).get(row.research_key))
 
 
 def safe_cell(value):
