@@ -77,6 +77,18 @@ export async function exportAdminRecords(filters: RecordFilters, kind: ExportKin
   a.href=url; a.download=kind === 'measurements' ? 'daily-measurements.csv' : `daily-records-${kind}.csv`; document.body.appendChild(a); a.click(); a.remove();
   window.setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
+// 我的档案 and every 每日测量 of each user with a 被试编号, in one .xlsx, unfiltered.
+export async function exportParticipantWorkbook(signal: AbortSignal) {
+  const response = await checked(await fetch(`${API_BASE}/api/admin/assessments/participants.xlsx`, {
+    headers: apiHeaders(), signal, cache: 'no-store',
+  }));
+  const blob = await response.blob();
+  if (signal.aborted) return;
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date()).replace(/-/g, '');
+  const url = URL.createObjectURL(blob), a = document.createElement('a');
+  a.href = url; a.download = `被试档案与每日测量-${day}.xlsx`; document.body.appendChild(a); a.click(); a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 // 每日测量 per user. Read-only; separate from 每日记录 above.
 export type AdminMeasurementUser = {

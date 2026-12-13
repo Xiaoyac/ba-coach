@@ -7,7 +7,7 @@ import AdminQuestionnaires from './AdminQuestionnaires';
 import WorkbenchSelect from './WorkbenchSelect';
 import { CloseMark, NotebookMark } from './icons';
 import {
-  exportAdminRecords, fetchAdminRecords,
+  exportAdminRecords, exportParticipantWorkbook, fetchAdminRecords,
   fetchAdminRecordUsers, fetchAdminRecordDates, fetchAdminRecordDay,
   type AdminRecord, type AdminRecordPage, type RecordFilters, type ExportKind,
   type AdminRecordUser, type AdminRecordUserPage, type AdminRecordDates, type AdminRecordDay,
@@ -85,10 +85,13 @@ export default function AdminDailyRecords({ onClose }: { onClose: () => void }) 
         </div>
         <button onClick={onClose} aria-label="关闭每日记录数据" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full hover:bg-raised"><CloseMark className="h-4 w-4" /></button>
       </header>
-      <div role="tablist" aria-label="数据类型" className="flex shrink-0 gap-1 px-5 pb-3 sm:px-7">
-        {([['records', '每日记录'], ['measurements', '每日测量'], ['questionnaires', '前测问卷']] as const).map(([value, label]) =>
-          <button key={value} type="button" role="tab" aria-selected={tab === value} onClick={() => setTab(value)}
-            className={`min-h-11 rounded-full px-4 text-sm transition ${tab === value ? 'bg-accent-wash font-medium text-accent-ink' : 'text-ink-muted hover:bg-raised'}`}>{label}</button>)}
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-5 pb-3 sm:px-7">
+        <div role="tablist" aria-label="数据类型" className="flex gap-1">
+          {([['records', '每日记录'], ['measurements', '每日测量'], ['questionnaires', '前测问卷']] as const).map(([value, label]) =>
+            <button key={value} type="button" role="tab" aria-selected={tab === value} onClick={() => setTab(value)}
+              className={`min-h-11 rounded-full px-4 text-sm transition ${tab === value ? 'bg-accent-wash font-medium text-accent-ink' : 'text-ink-muted hover:bg-raised'}`}>{label}</button>)}
+        </div>
+        <ParticipantExport />
       </div>
       <div className="zen-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-6 sm:px-7">
         {tab === 'questionnaires' ? <AdminQuestionnaires refresh={refresh} onRefresh={() => setRefresh(value => value + 1)} /> : tab === 'measurements' ? <AdminDailyMeasurements refresh={refresh} onRefresh={() => setRefresh(value => value + 1)} /> : <>
@@ -141,6 +144,27 @@ export default function AdminDailyRecords({ onClose }: { onClose: () => void }) 
       </div>
     </div>
   </dialog>;
+}
+
+/** One button: 我的档案 and every 每日测量 of each user with a 被试编号, as one .xlsx with a sheet each. */
+function ParticipantExport() {
+  const [exporting, setExporting] = useState(false);
+  const [message, setMessage] = useState<{ error: boolean; text: string } | null>(null);
+  const control = useRef<AbortController | null>(null);
+  useEffect(() => () => control.current?.abort(), []);
+  async function download() {
+    if (exporting) return;
+    const next = new AbortController(); control.current = next; setExporting(true); setMessage(null);
+    try {
+      await exportParticipantWorkbook(next.signal);
+      if (!next.signal.aborted) setMessage({ error: false, text: '已下载。文件含被试资料，请妥善保存。' });
+    } catch (err) { if (!next.signal.aborted) setMessage({ error: true, text: errorMessage(err) }); }
+    finally { if (!next.signal.aborted) setExporting(false); }
+  }
+  return <div className="flex flex-wrap items-center justify-end gap-2">
+    {message && <p role={message.error ? 'alert' : 'status'} className={`text-xs ${message.error ? 'text-alert-ink' : 'text-ink-muted'}`}>{message.text}</p>}
+    <button type="button" disabled={exporting} title="所有填了被试编号的普通用户：「我的档案」与全部每日测量，各占一张表；没有被试编号的用户不导出，也不受任何筛选影响" className={buttonStyle} onClick={() => void download()}>{exporting ? '正在导出…' : '导出全部被试档案与每日测量（xlsx）'}</button>
+  </div>;
 }
 
 function UserRecords({ user, refresh, onBack }: { user: AdminRecordUser; refresh: number; onBack: () => void }) {
