@@ -1,23 +1,30 @@
 """Read-only administrator access to daily records; explicit scales and missingness."""
+import asyncio
 import csv
 import io
 import logging
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from typing import Literal
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from openpyxl import Workbook
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from sqlalchemy import case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from ..birth_years import age_from_year
+from ..clinical_store import set_values
 from ..db import get_db
 from ..identity import CallerIdentity, require_admin
 from ..models import (
-    MEASURE_FIELDS, AccountSettings, ActivityLog, AssessmentEntry, DailyMeasurement, ResearchParticipant,
-    STATUS_COMPLETED, UserAccount,
+    MEASURE_FIELDS, AccountSettings, ActivityLog, AssessmentEntry, DailyMeasurement, ProfileExtension,
+    QuestionnaireResponse, ResearchParticipant, STATUS_COMPLETED, UserAccount,
 )
 from ..models_business import UserProfile
+from ..questionnaires import admin_detail, admin_summary, research_key
+from ..supporters import effective_supporters
 from .assessment import _to_out, revision_history
 from .daily_measurement import to_out as measurement_out
 
@@ -225,6 +232,47 @@ async def list_user_measurements(subject_id: str, response: Response, db: AsyncS
     return {'subject_id': subject_id, 'items': [measurement_out(row) for row in rows], 'total': len(rows)}
 
 
+async def _accounts_by_research_key(db: AsyncSession) -> dict[str, dict]:
+    rows = (await db.execute(
+        select(ResearchParticipant.research_id, UserAccount.profile_uuid, UserAccount.username, UserProfile.nickname)
+        .join(UserAccount, UserAccount.id == ResearchParticipant.account_id)
+        .outerjoin(UserProfile, UserProfile.uuid == UserAccount.profile_uuid))).all()
+    return {research_key(row.research_id): {'subject_id': row.profile_uuid, 'username': row.username,
+                                           'nickname': row.nickname, 'research_id': row.research_id}
+            for row in rows}
+
+
+@router.get('/questionnaires')
+async def list_questionnaires(response: Response, query: str = Query('', max_length=64),
+                              db: AsyncSession = Depends(get_db)):
+    """Every imported questionnaire response (tens of rows per cohort, so unpaged)."""
+    response.headers['Cache-Control'] = 'no-store'
+    accounts = await _accounts_by_research_key(db)
+    rows = (await db.scalars(select(QuestionnaireResponse))).all()
+    needle = query.strip().lower()
+
+    def searchable(row):
+        account = accounts.get(row.research_key) or {}
+        return [row.research_id, account.get('username') or '', account.get('nickname') or '']
+
+    def order(row):  # numeric 研究编号 in numeric order, then anything else
+        key = row.research_key
+        return (row.instrument, not key.isdigit(), int(key) if key.isdigit() else 0, key)
+
+    items = [admin_summary(row, accounts.get(row.research_key)) for row in sorted(rows, key=order)
+             if not needle or any(needle in text.lower() for text in searchable(row))]
+    return {'items': items, 'total': len(items), 'linked': sum(1 for item in items if item['account'])}
+
+
+@router.get('/questionnaires/{response_id}')
+async def questionnaire_detail(response_id: int, response: Response, db: AsyncSession = Depends(get_db)):
+    response.headers['Cache-Control'] = 'no-store'
+    row = await db.get(QuestionnaireResponse, response_id)
+    if row is None:
+        raise HTTPException(404, '问卷不存在。', headers={'Cache-Control': 'no-store'})
+    return admin_detail(row, (await _accounts_by_research_key(db)).get(row.research_key))
+
+
 def safe_cell(value):
     """Prevent formula execution when untrusted free text is opened in Excel."""
     if value is None:
@@ -330,3 +378,148 @@ async def export_measurements(query: str = Query('', max_length=64), start: date
                   *[getattr(row, name) for name in MEASURE_FIELDS]]
         writer.writerow([safe_cell(v) for v in values])
     return _csv_response(output, 'measurements', caller, len(rows))
+
+
+# 被试总表: 我的档案 and every 每日测量 of each ordinary account that has a
+# 被试编号 (accounts without one are left out of both sheets), one sheet each,
+# downloaded with one button and no filters. Rows are ordered by 被试编号 so
+# the two sheets line up; times are Beijing wall-clock, as the admin pages show.
+PARTICIPANT_EXPORT_LIMIT = 50_000
+XLSX_MEDIA_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+# Chinese headers for supervisors, worded as on 我的档案 and the 每日测量 form.
+PROFILE_HEADER = [
+    '被试编号', '用户编号', '账号', '昵称', '注册时间（北京时间）',
+    '出生年份', '年龄', '居住状况',
+    '身体状况', '做不了的事', '不想聊的话题',
+    '活动环境', '一个人还是有人陪', '活动氛围',
+    '提醒频率', '提醒时段', '支持者人数',
+]  # then 支持者N·关系 / ·称呼 / ·影响, for as many supporters as anyone listed
+SUPPORTER_PARTS = ('关系', '称呼', '影响')
+# Measurement items keep their CSV item number, so both exports line up.
+WORKBOOK_MEASURE_LABELS = {
+    'research_id': '被试编号', 'subject_id': '用户编号', 'measurement_id': '测量记录编号',
+    'record_date': '测量日期', 'timezone': '时区',
+    'submitted_at': '首次提交时间（北京时间）', 'updated_at': '最后修改时间（北京时间）',
+    'revision_no': '版本号', 'revision_count': '修改次数', 'questionnaire_version': '问卷版本',
+    'Q05_sleep_hours': 'Q05 昨晚睡眠时长（小时）',
+    'Q06_sleep_quality': 'Q06 昨晚睡眠质量（1很好–4很差）',
+    'D01_completion': 'D01 完成程度（1完全没有完成–5全部完成）',
+    'D02_activity_level': 'D02 身体活动程度（1几乎没有–5非常多）',
+    'D03_overall_mood': 'D03 整体心情（1非常糟糕–5非常愉悦）',
+    'D04_energetic': 'D04 有活力的（符合程度1–5）',
+    'D05_peaceful': 'D05 安宁的（符合程度1–5）',
+    'D06_secure': 'D06 有安全感的（符合程度1–5）',
+    'D07_low_mood': 'D07 低落或沮丧的（符合程度1–5）',
+    'D08_worthless': 'D08 感觉自己没有价值（符合程度1–5）',
+    'D09_irritable': 'D09 烦躁的（符合程度1–5）',
+    'D10_tired': 'D10 疲倦的（符合程度1–5）',
+    'D11_stressed': 'D11 感觉有压力的（符合程度1–5）',
+    'D12_lonely': 'D12 孤独的（符合程度1–5）',
+    'D13_vigorous_count': 'D13 剧烈运动次数', 'D14_vigorous_minutes': 'D14 剧烈运动累计分钟',
+    'D15_moderate_count': 'D15 中等强度运动次数', 'D16_moderate_minutes': 'D16 中等强度运动累计分钟',
+    'D17_light_count': 'D17 轻度运动次数', 'D18_light_minutes': 'D18 轻度运动累计分钟',
+}
+WORKBOOK_MEASURE_HEADER = [WORKBOOK_MEASURE_LABELS[name] for name in MEASURE_HEADER]
+
+
+def _beijing(value: datetime | None) -> datetime | None:
+    """Excel cells hold no time zone, so store the Beijing wall-clock time."""
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(ZoneInfo(ADMIN_RECORD_TIME_ZONE)).replace(tzinfo=None)
+
+
+def _research_order(research_id: str, account_id: int):
+    """Numeric 被试编号 in numeric order, then any other IDs."""
+    return (not research_id.isdigit(), int(research_id) if research_id.isdigit() else 0, research_id, account_id)
+
+
+def _profile_row(account, supporters, width: int) -> list:
+    profile, extension = account.UserProfile, account.ProfileExtension
+    window = None
+    if extension is not None and extension.reminder_start_minute is not None and extension.reminder_end_minute is not None:
+        start, end = extension.reminder_start_minute, extension.reminder_end_minute
+        window = f'{start // 60:02d}:{start % 60:02d}-{end // 60:02d}:{end % 60:02d}'
+    birth_year = profile.birth_year if profile else None
+    values = [
+        account.research_id, account.profile_uuid, account.username, profile and profile.nickname,
+        _beijing(account.created_at), birth_year,
+        age_from_year(birth_year) if birth_year else profile and profile.age,
+        profile and profile.living_status,
+        *('、'.join(set_values(getattr(profile, name, None))) for name in ('physical_condition', 'behavior_taboo', 'content_taboo')),
+        *(getattr(profile, name, None) for name in ('activity_environment', 'activity_social', 'activity_intensity', 'reminder_frequency')),
+        window or (profile and profile.reminder_time_slot), len(supporters),
+    ]
+    for index in range(width):
+        person = supporters[index] if index < len(supporters) else None
+        values += [person.relation, person.nickname, person.influence] if person else [None, None, None]
+    return values
+
+
+def _fill_sheet(sheet, header: list[str], rows: list[list]) -> None:
+    sheet.append(header)
+    for row in rows:
+        sheet.append([ILLEGAL_CHARACTERS_RE.sub('', value) if isinstance(value, str) else value for value in row])
+        for cell in sheet[sheet.max_row]:
+            if cell.data_type == 'f':  # free text such as "=1+1" stays text, never a formula
+                cell.data_type = 's'
+    sheet.freeze_panes = 'A2'
+    sheet.auto_filter.ref = sheet.dimensions
+    for cell in sheet[1]:  # a CJK character is about two columns wide
+        width = sum(2 if ord(char) > 0x2E80 else 1 for char in cell.value) + 2
+        sheet.column_dimensions[cell.column_letter].width = max(10, min(width, 40))
+
+
+def _participant_workbook(profile_header, profile_rows, measure_rows) -> bytes:
+    workbook = Workbook()
+    _fill_sheet(workbook.active, profile_header, profile_rows)
+    workbook.active.title = '用户档案'
+    _fill_sheet(workbook.create_sheet('每日测量'), WORKBOOK_MEASURE_HEADER, measure_rows)
+    output = io.BytesIO()
+    workbook.save(output)
+    return output.getvalue()
+
+
+@router.get('/participants.xlsx')
+async def export_participants(caller: CallerIdentity = Depends(require_admin), db: AsyncSession = Depends(get_db)):
+    """One workbook: 用户档案 (one row per participant) and 每日测量 (one row per saved day).
+
+    A participant is an ordinary account with a 被试编号; the inner joins on
+    research_participants drop everyone else from both sheets.
+    """
+    accounts = (await db.execute(_ordinary_users(select(
+        UserAccount.id, UserAccount.profile_uuid, UserAccount.username, UserAccount.created_at,
+        UserProfile, ProfileExtension, ResearchParticipant.research_id,
+    )).join(ResearchParticipant, ResearchParticipant.account_id == UserAccount.id)
+        .outerjoin(UserProfile, UserProfile.uuid == UserAccount.profile_uuid)
+        .outerjoin(ProfileExtension, ProfileExtension.profile_uuid == UserAccount.profile_uuid))).all()
+    accounts.sort(key=lambda row: _research_order(row.research_id, row.id))
+    measurements = (await db.execute(_ordinary_users(select(DailyMeasurement, UserAccount.id))
+        .join(ResearchParticipant, ResearchParticipant.account_id == UserAccount.id)
+        .join(DailyMeasurement, DailyMeasurement.subject_id == UserAccount.profile_uuid)
+        .limit(PARTICIPANT_EXPORT_LIMIT + 1))).all()
+    if len(measurements) > PARTICIPANT_EXPORT_LIMIT:
+        raise HTTPException(422, f'每日测量超过 {PARTICIPANT_EXPORT_LIMIT} 条，无法一次导出，请改用「筛选与导出」分段导出')
+
+    supporters = [effective_supporters(row.UserProfile, row.ProfileExtension) if row.UserProfile else []
+                  for row in accounts]
+    width = max([2, *(len(people) for people in supporters)])
+    profile_header = PROFILE_HEADER + [f'支持者{n}·{part}' for n in range(1, width + 1) for part in SUPPORTER_PARTS]
+    profile_rows = [_profile_row(row, people, width) for row, people in zip(accounts, supporters)]
+
+    position = {row.id: index for index, row in enumerate(accounts)}
+    research_ids = {row.id: row.research_id for row in accounts}
+    measurements.sort(key=lambda row: (position[row.id], row.DailyMeasurement.recorded_on, row.DailyMeasurement.id))
+    measure_rows = [[research_ids[account_id], m.subject_id, m.id, m.recorded_on, m.timezone,
+                     _beijing(m.submitted_at), _beijing(m.updated_at), m.revision_no, m.revision_no - 1,
+                     m.questionnaire_version, *[getattr(m, name) for name in MEASURE_FIELDS]]
+                    for m, account_id in measurements]
+
+    content = await asyncio.to_thread(_participant_workbook, profile_header, profile_rows, measure_rows)
+    logger.info('admin_participant_export actor=%s participants=%s measurements=%s',
+                caller.account.id, len(profile_rows), len(measure_rows))
+    return Response(content, media_type=XLSX_MEDIA_TYPE, headers={
+        'Content-Disposition': f'attachment; filename="participants-{_today():%Y%m%d}.xlsx"',
+        'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'})

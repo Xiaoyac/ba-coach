@@ -260,6 +260,42 @@ class ResearchParticipant(Base):
     )
 
 
+class QuestionnaireResponse(Base):
+    """One imported research questionnaire (e.g. the R4 前测) for one 研究编号.
+
+    Keyed by research ID rather than by account: the questionnaire is filled in
+    before most participants register, so a row waits here until an
+    administrator gives some account the same 研究编号 (`ResearchParticipant`),
+    and from then on it belongs to that account. `research_key` is the
+    normalised form used for that match ("088" and "88" are the same person).
+
+    Name, phone and IP from the export are deliberately not stored.
+    `answers` is the full item list in questionnaire order:
+    [{"section": key, "item": text, "code": number | null, "label": text | null}, …]
+    """
+
+    __tablename__ = "questionnaire_responses"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    instrument: Mapped[str] = mapped_column(String(32), nullable=False)
+    research_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    research_key: Mapped[str] = mapped_column(String(32), nullable=False)
+    submitted_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    answers: Mapped[list] = mapped_column(JSON, nullable=False)
+    scores: Mapped[dict] = mapped_column(JSON, nullable=False)
+    imported_at: Mapped[datetime] = mapped_column(
+        UTCDateTime(), nullable=False, default=_utcnow, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        UTCDateTime(), nullable=False, default=_utcnow, onupdate=_utcnow, server_default=func.now()
+    )
+
+    __table_args__ = (
+        UniqueConstraint("instrument", "research_key", name="uq_questionnaire_instrument_research"),
+        Index("ix_questionnaire_research_key", "research_key"),
+    )
+
+
 class AssessmentRevision(Base):
     """Immutable full snapshots, separate from the current daily record."""
 

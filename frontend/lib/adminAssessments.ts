@@ -77,6 +77,18 @@ export async function exportAdminRecords(filters: RecordFilters, kind: ExportKin
   a.href=url; a.download=kind === 'measurements' ? 'daily-measurements.csv' : `daily-records-${kind}.csv`; document.body.appendChild(a); a.click(); a.remove();
   window.setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
+// 我的档案 and every 每日测量 of each user with a 被试编号, in one .xlsx, unfiltered.
+export async function exportParticipantWorkbook(signal: AbortSignal) {
+  const response = await checked(await fetch(`${API_BASE}/api/admin/assessments/participants.xlsx`, {
+    headers: apiHeaders(), signal, cache: 'no-store',
+  }));
+  const blob = await response.blob();
+  if (signal.aborted) return;
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date()).replace(/-/g, '');
+  const url = URL.createObjectURL(blob), a = document.createElement('a');
+  a.href = url; a.download = `被试档案与每日测量-${day}.xlsx`; document.body.appendChild(a); a.click(); a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 // 每日测量 per user. Read-only; separate from 每日记录 above.
 export type AdminMeasurementUser = {
@@ -105,6 +117,38 @@ export async function fetchAdminMeasurementUsers(query: string, offset: number, 
   }));
   return response.json();
 }
+// Imported research questionnaires (R4 前测), keyed by 研究编号. Read-only.
+export type QuestionnaireAccount = { subject_id: string; username: string | null; nickname: string | null; research_id: string };
+export type QuestionnaireScores = { gad7: number | null; pss4: number | null; who5_percent: number | null; swls: number | null; attention_checks_passed: boolean };
+export type AdminQuestionnaire = {
+  id: number;
+  instrument: string;
+  research_id: string;
+  submitted_at: string | null;
+  scores: QuestionnaireScores;
+  account: QuestionnaireAccount | null;
+};
+export type QuestionnaireAnswer = { item: string; code: number | null; label: string | null };
+export type AdminQuestionnaireDetail = AdminQuestionnaire & {
+  sections: { key: string; title: string; items: QuestionnaireAnswer[] }[];
+  attention_checks: (QuestionnaireAnswer & { passed: boolean })[];
+  score_items: { key: string; label: string; range: string; value: number | null }[];
+};
+export type AdminQuestionnairePage = { items: AdminQuestionnaire[]; total: number; linked: number };
+
+export async function fetchAdminQuestionnaires(query: string, signal: AbortSignal): Promise<AdminQuestionnairePage> {
+  const response = await checked(await fetch(`${API_BASE}/api/admin/assessments/questionnaires?${new URLSearchParams({ query })}`, {
+    headers: apiHeaders(), signal, cache: 'no-store',
+  }));
+  return response.json();
+}
+export async function fetchAdminQuestionnaire(id: number, signal: AbortSignal): Promise<AdminQuestionnaireDetail> {
+  const response = await checked(await fetch(`${API_BASE}/api/admin/assessments/questionnaires/${id}`, {
+    headers: apiHeaders(), signal, cache: 'no-store',
+  }));
+  return response.json();
+}
+
 export async function fetchAdminUserMeasurements(subjectId: string, signal: AbortSignal): Promise<AdminUserMeasurements> {
   const response = await checked(await fetch(`${API_BASE}/api/admin/assessments/measurements/users/${encodeURIComponent(subjectId)}`, {
     headers: apiHeaders(), signal, cache: 'no-store',
