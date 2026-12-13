@@ -2,8 +2,11 @@
 import io
 from datetime import date, datetime
 
+from fastapi import HTTPException
 from openpyxl import load_workbook
 
+from app import v2_profile
+from app.schemas import ProfileOut
 from test_admin_accounts import admin_headers  # noqa: F401
 from test_daily_measurement_1018 import account_id, measure
 
@@ -72,6 +75,32 @@ def test_one_workbook_holds_every_participant_profile_and_measurement(client, re
     assert measures[0]['Q05 昨晚睡眠时长（小时）'] == 6.5 and measures[0]['问卷版本'] == 'M1'
     assert isinstance(measures[0]['首次提交时间（北京时间）'], datetime)
     assert measures[0]['版本号'] == 1 and measures[0]['修改次数'] == 0
+
+
+def test_profile_sheet_reads_my_profile_from_the_live_schema(client, register, admin_headers, monkeypatch):
+    """Production keeps the profile in the v2 tables; its user_profile has no legacy columns (12/13 500)."""
+    register('xlsxvtwo', research_id='021')
+    register('xlsxnoprofile', research_id='022')
+    calls = []
+
+    async def read(db, subject_id):
+        calls.append(subject_id)
+        if len(calls) == 2:
+            raise HTTPException(404, '档案不存在')
+        return ProfileOut(nickname='新表昵称', age=30, living_status='和家人', physical_condition=['易疲劳'],
+                          reminder_window={'start_minute': 8 * 60, 'end_minute': 9 * 60},
+                          supporters=[{'relation': '同事', 'nickname': '老李', 'influence': '中'}])
+    monkeypatch.setattr(v2_profile, 'enabled', lambda: True)
+    monkeypatch.setattr(v2_profile, 'read', read)
+
+    response = client.get(URL, headers=admin_headers)
+    assert response.status_code == 200, response.text
+    first, missing = rows(load_workbook(io.BytesIO(response.content))['用户档案'])
+    assert len(calls) == 2
+    assert (first['被试编号'], first['昵称'], first['年龄'], first['居住状况'], first['身体状况'], first['提醒时段']) == (
+        '021', '新表昵称', 30, '和家人', '易疲劳', '08:00-09:00')
+    assert (first['支持者人数'], first['支持者1·关系'], first['支持者1·称呼']) == (1, '同事', '老李')
+    assert (missing['被试编号'], missing['账号'], missing['昵称'], missing['支持者人数']) == ('022', 'xlsxnoprofile', None, 0)
 
 
 def test_export_works_with_no_participants_yet(client, admin_headers):

@@ -251,17 +251,25 @@ async def read_profile(
     # process environment. A cached response can keep a newly configured
     # provider disabled in the UI even after the backend has restarted.
     response.headers["Cache-Control"] = "no-store"
+    return await _visible_profile(db, await load_profile(db, subject_id), caller)
+
+
+async def load_profile(db: AsyncSession, subject_id: str) -> ProfileOut:
+    """我的档案 as GET /api/profile reads it, from whichever schema is live.
+
+    Production stores the profile in the v2 tables; the legacy `user_profile`
+    columns exist only where v2 is off. Raises 404 when there is no profile.
+    """
     from .. import v2_profile
     if v2_profile.enabled():
-        return await _visible_profile(db, await v2_profile.read(db, subject_id), caller)
-    profile = await _own_profile(db, subject_id)
+        return await v2_profile.read(db, subject_id)
     result = _to_out(
-        profile,
+        await _own_profile(db, subject_id),
         await _load_extension(db, subject_id),
         await _load_account_settings(db, subject_id),
     )
     result.current_module = await derived_current_module(db, subject_id=subject_id)
-    return await _visible_profile(db, result, caller)
+    return result
 
 
 @router.post("/model/deploy", response_model=ProfileOut)
