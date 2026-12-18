@@ -421,10 +421,11 @@ class PACardTools:
             invalid=[key for key,value in raw.items() if value is not None and key not in data]
             if invalid:raise ToolRejected('invalid_field_types: '+','.join(invalid))
             if self.module == 'module_2':
-                from .plan_contract import normalize_coping_evidence
+                from .plan_contract import coping_items_as_list, normalize_coping_evidence
                 messages = await self.evidence(db, conversation.id)
                 existing = await draft(db, state, self.user_id) if state.get('active_cycle_id') else None
                 try:
+                    data = coping_items_as_list(data)
                     data = normalize_coping_evidence(data, messages, existing=existing)
                 except ValueError as exc:
                     raise ToolRejected(str(exc)) from exc
