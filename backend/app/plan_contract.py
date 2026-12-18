@@ -51,6 +51,32 @@ def normalize_coping_evidence(values, messages, *, existing=None):
         "status": "not_applicable", "source_message_id": source.id, "source_quote": quote}]}
 
 
+def coping_items_as_list(values):
+    """Store a lone coping item as the one-item list the plan contract reads.
+
+    The save tool asks for a list, but a model has sent a single object
+    (with extra quote/message_id keys, or ``coping`` in place of ``plan``).
+    The save boundary used to store it as-is; missing_plan_fields only reads
+    lists, so the card then counted the coping plan as missing on every later
+    check and could never be shown for confirmation. Wrap a lone item whose
+    barrier and plan are unambiguous; refuse any other object rather than
+    storing a value no check can read.
+    """
+    coping = values.get("barrier_coping_plan")
+    if not isinstance(coping, dict):
+        return values
+    if "status" in coping:
+        # A lone no-barrier assessment; normalize_coping_evidence checks it.
+        return {**values, "barrier_coping_plan": [coping]}
+    barrier = coping.get("barrier")
+    plans = [coping[key] for key in ("plan", "coping") if coping.get(key) is not None]
+    plan = plans[0] if plans and all(other == plans[0] for other in plans) else None
+    if (isinstance(barrier, str) and barrier.strip()
+            and isinstance(plan, str) and plan.strip()):
+        return {**values, "barrier_coping_plan": [{"barrier": barrier, "plan": plan}]}
+    raise ValueError("invalid_field_types: barrier_coping_plan")
+
+
 # DeepSeek occasionally emits a short canonical label for an obstacle and a
 # second, longer explanation of the same obstacle. Requiring byte-identical
 # labels makes a complete card fail closed (for example ``贪睡`` versus
