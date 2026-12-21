@@ -5,6 +5,7 @@ import { useClaudeStyle } from "@/lib/useParticipantStyle";
 import { useStreamingText } from "@/lib/useStreamingText";
 import { markBodyPainted, responseTiming } from "@/lib/responseTiming";
 import type { ChatMessage } from "@/lib/api";
+import { SAVE_UNVERIFIED_NOTICE } from "@/lib/chatRecovery";
 import type { KnowledgeReferenceSource } from "@/components/KnowledgeReferenceDetails";
 import MessageMarkdown from "@/components/MessageMarkdown";
 import ReasoningDetails from "@/components/ReasoningDetails";
@@ -141,7 +142,8 @@ export default function MessageRow({
           {timeLabel} · 北京时间
         </time>}
         {!isUser && message.reply_status === "interrupted" && <p data-reply-interrupted
-          className="mt-1 px-1 text-xs leading-5 text-ink-muted">回复已中止，已显示内容已保存。</p>}
+          className="mt-1 px-1 text-xs leading-5 text-ink-muted">{message.reply_save_unverified
+            ? SAVE_UNVERIFIED_NOTICE : "回复已中止，已显示内容已保存。"}</p>}
         {!isUser && message.reply_status === "incomplete" && <p data-reply-incomplete
           className="mt-1 px-1 text-xs leading-5 text-ink-muted">回复未完成，已显示内容已保存。</p>}
         {leadPending && <LeadWaitStatus startedAt={generationStartedAt} />}

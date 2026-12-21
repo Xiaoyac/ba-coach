@@ -3,12 +3,20 @@ import re
 import unicodedata
 from urllib.parse import urlparse
 
-#: Ark Coding's dated DeepSeek 4.1 Flash. Older undated names in env/config
-#: are normalized to it, so every Flash caller requests the same version.
-FLASH_MODEL = "deepseek-v4-1-flash-261017"
-LEGACY_FLASH_MODELS = frozenset({"deepseek-v4.1-flash", "deepseek-v4-1-flash"})
-#: Names Ark reports back for a Flash request (it drops the date suffix).
-FLASH_RESPONSE_MODELS = frozenset({FLASH_MODEL, *LEGACY_FLASH_MODELS})
+#: Ark Coding's dated DeepSeek 4.1 Flash. Older names in env/config (undated,
+#: or the earlier 1017 date) are normalized to it, so every Flash caller
+#: requests the same version.
+FLASH_MODEL = "deepseek-v4-1-flash-261214"
+LEGACY_FLASH_MODELS = frozenset({"deepseek-v4.1-flash", "deepseek-v4-1-flash", "deepseek-v4-1-flash-261017"})
+#: Names Ark reports back for a Flash request. Since 2026-12 it reports
+#: "deepseek-v4-1-flash-1214"; earlier it dropped the date suffix.
+FLASH_RESPONSE_MODELS = frozenset({FLASH_MODEL, "deepseek-v4-1-flash-1214", *LEGACY_FLASH_MODELS})
+
+#: Ark Coding's dated Kimi K3.1 Pro, as Ark's model list names it. Ark reports
+#: "kimi-k3.1-pro" back. The plain "kimi-k3" stays recognized for older env
+#: files: on 2026-12-21 Ark already answered that name with K3.1 Pro.
+KIMI_MODEL = "kimi-k3-1-pro-261024"
+ARK_KIMI_MODELS = frozenset({KIMI_MODEL, "kimi-k3.1-pro", "kimi-k3-1-pro", "kimi-k3"})
 
 
 def flash_model(name: str | None) -> str | None:
@@ -80,7 +88,7 @@ def main_thinking_options(settings, provider: str, messages, *, enabled_override
 def is_ark_kimi(settings, provider: str, *, model: str | None = None) -> bool:
     url = urlparse(str(getattr(settings, f"{provider}_base_url", "") or ""))
     name = str(model or getattr(settings, f"{provider}_model", "") or "").casefold()
-    return (provider in {"deepseek", "doubao"} and name == "kimi-k3"
+    return (provider in {"deepseek", "doubao"} and name in ARK_KIMI_MODELS
             and url.hostname == "ark.cn-beijing.volces.com"
             and url.path.rstrip("/") == "/api/coding/v3")
 
@@ -117,8 +125,10 @@ def auxiliary_output_budget(settings, provider: str, model: str, requested: int)
 def reply_effort_options(settings, provider: str, *, model: str) -> tuple[str, ...]:
     """Only advertise effort levels verified on this exact model/channel."""
     host = urlparse(str(getattr(settings, f"{provider}_base_url", "") or "")).hostname
-    if (provider in {"deepseek", "doubao"} and model.casefold() == "kimi-k3"
-            and (host == "dashscope.aliyuncs.com" or is_ark_kimi(settings, provider, model=model))):
+    # K3.1 Pro on Ark accepted low, high and max on 2026-12-21.
+    if provider in {"deepseek", "doubao"} and (
+            (model.casefold() == "kimi-k3" and host == "dashscope.aliyuncs.com")
+            or is_ark_kimi(settings, provider, model=model)):
         return ("low", "high", "max")
     return ()
 
@@ -127,7 +137,7 @@ def deep_reply_thinking_options(settings, provider: str, *, model: str,
                                 effort: str | None = None) -> dict:
     """Native main-reply compute only; never a router or intervention policy.
 
-    The deployed ``kimi-k3`` defaults to ``low``; an authorized per-conversation
+    The deployed Ark Kimi (K3.1 Pro) defaults to ``low``; an authorized per-conversation
     selection can override it only on the verified channel.
     This is an effort preference, not a wall-clock reasoning deadline.
     Other K3 aliases and Qwen3.8-Max retain their separate policies; provider

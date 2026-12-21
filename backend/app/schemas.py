@@ -884,6 +884,8 @@ class ConversationMessageDetail(Message):
     reply_status: Literal["interrupted", "incomplete"] | None = None
     # Cut off by a failure (not stopped by the user): rewritten on reopen.
     reply_resumable: bool = False
+    # Held because it claimed a save the database did not show.
+    reply_save_unverified: bool = False
 
 
 class ConversationThinkingUpdate(BaseModel):

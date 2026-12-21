@@ -147,6 +147,7 @@ def _detail(c: Conversation, *, next_module: str | None = None,
             reply_status=("incomplete" if message.error_code == "reply_length_limit"
                           else "interrupted" if message.error_code in INTERRUPTED_REPLY_CODES else None),
             reply_resumable=message.role == "assistant" and message.error_code in RESUMABLE_REPLY_CODES,
+            reply_save_unverified=message.role == "assistant" and message.error_code == "uncommitted_workflow_claim",
         )
 
     return ConversationDetail(

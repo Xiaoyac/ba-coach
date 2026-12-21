@@ -54,6 +54,8 @@ export interface ChatMessage {
   reply_status?: "interrupted" | "incomplete" | null;
   /** Cut off by a failure rather than stopped by the user; rewritten on reopen. */
   reply_resumable?: boolean;
+  /** Held because it claimed a save the database did not show. */
+  reply_save_unverified?: boolean;
   /** Provider-supplied thinking, disclosed separately from the final answer. */
   reasoning_content?: string | null;
   model_name?: string | null;
@@ -251,7 +253,7 @@ export async function streamChat(
           handlers.onRoutingReasoning?.(payload.text, payload.model ?? "");
           break;
         case "error":
-          generationError = safeGenerationError(payload.detail);
+          generationError = safeGenerationError(payload.detail, payload.code);
           handlers.onError?.(generationError);
           break;
         case "persisted":

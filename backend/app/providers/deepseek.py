@@ -293,7 +293,12 @@ class DeepSeekProvider(LLMProvider):
                     max_tokens=auxiliary_output_budget(
                         self._settings, self.name, self._settings.deepseek_router_model,
                         max_tokens or self._settings.router_max_tokens),
-                    temperature=0,
+                    # Ark Kimi rejects any temperature but 1 with a 400 (every
+                    # routing call failed from 2026-12-16 until this change),
+                    # so it keeps the provider default there.
+                    **({} if is_ark_kimi(self._settings, self.name,
+                                         model=self._settings.deepseek_router_model)
+                       else {"temperature": 0}),
                     messages=[
                         *system_messages(system, settings=self._settings, model=self._settings.deepseek_router_model),
                         {"role": "user", "content": user},
