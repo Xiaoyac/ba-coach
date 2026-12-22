@@ -126,6 +126,50 @@ class ToolRejected(ValueError):
         self.details = details
 
 
+_JSON_TYPES = {'object': dict, 'array': list, 'string': str, 'integer': int, 'number': (int, float),
+               'boolean': bool, 'null': type(None)}
+
+
+def _schema_errors(value, schema, path=''):
+    """Every (path, problem, name) where a tool argument breaks its own schema."""
+    if 'anyOf' in schema:
+        return min((_schema_errors(value, option, path) for option in schema['anyOf']), key=len)
+    types = schema.get('type', [])
+    types = [types] if isinstance(types, str) else types
+    if types and not any(isinstance(value, _JSON_TYPES[t]) and (t == 'boolean' or type(value) is not bool)
+                         for t in types):
+        wrong = [(path, 'type', t) for t in types]
+        # One object where a list belongs: also say what is wrong inside it.
+        return wrong + (_schema_errors(value, schema['items'], path + '[0]')
+                        if isinstance(value, dict) and 'items' in schema else [])
+    if 'enum' in schema and value not in schema['enum']:
+        return [(path, 'enum', str(option)) for option in schema['enum'] if option is not None]
+    errors = []
+    if isinstance(value, dict) and 'properties' in schema:
+        properties = schema['properties']
+        errors += [(path, 'missing', key) for key in schema.get('required', ()) if key not in value]
+        if schema.get('additionalProperties') is False:
+            errors += [(path, 'unknown', key[:64]) for key in value if key not in properties]
+        for key in value:
+            if key in properties:
+                errors += _schema_errors(value[key], properties[key], f'{path}.{key}' if path else key)
+    elif isinstance(value, list) and 'items' in schema:
+        for index, item in enumerate(value):
+            errors += _schema_errors(item, schema['items'], f'{path}[{index}]')
+    return errors
+
+
+def argument_errors(args, parameters):
+    """Say which fields a rejected call got wrong. Names only, never the values."""
+    if not isinstance(args, dict):
+        return ['参数必须是一个 JSON 对象']
+    wording = {'missing': '缺少 ', 'unknown': '里没有这些字段：', 'type': '的类型应为 ', 'enum': '只能填 '}
+    grouped = {}
+    for path, problem, name in _schema_errors(args, parameters):
+        grouped.setdefault((path or '参数', problem), []).append(name)
+    return [f"{path} {wording[problem]}{'、'.join(names)}" for (path, problem), names in grouped.items()][:12]
+
+
 def _json(value):
     return json.loads(json.dumps(value,ensure_ascii=False,default=str))
 
@@ -287,9 +331,10 @@ class PACardTools:
 
     async def execute(self, call):
         name=call.get('function',{}).get('name'); raw=call.get('function',{}).get('arguments','')
+        definition=next((d['function'] for d in self.definitions if d['function']['name']==name),None)
+        args=None
         try:
             args=json.loads(raw)
-            definition=next((d['function'] for d in self.definitions if d['function']['name']==name),None)
             if not definition or not isinstance(args,dict):raise ToolRejected('unknown_tool_or_arguments')
             params=definition['parameters']
             if set(args)-set(params['properties']) or set(params['required'])-set(args):raise ToolRejected('invalid_arguments')
@@ -385,6 +430,9 @@ class PACardTools:
             result={'status':'failed','reason':'storage_error','guidance':'本次操作未提交；不要声称保存成功。'}
         except (ValueError,TypeError,KeyError):
             result={'status':'blocked','reason':'invalid_arguments'}
+        if result.get('status')=='blocked' and definition:
+            wrong=argument_errors(args,definition['parameters'])
+            if wrong:result['argument_errors']=wrong
         self.trace.append({'tool_call_id':call.get('id'),'name':name,'arguments':raw,'result':result})
         return result
 
@@ -463,15 +511,24 @@ class PACardTools:
                 await capture_activities(db,user_id=self.user_id,conversation=conversation,state=state,
                     raw=data.get('activity_observations'),messages=messages,corrections=data.get('activity_corrections'))
                 if not state['active_cycle_id'] or data.get('core_goal_choice'):
+                    if self.ui_enabled:
+                        from .goal_card_workspace import read_card_row
+                        from .goal_contract import form_goal_proposal
+                        card=await read_card_row(db,conversation.id,self.user_id)
+                        stated=form_goal_proposal(data.get('goal_proposal'),messages,data.get('target_activity_content'),
+                            opened_message_id=card['opened_message_id'])
+                        if stated:data['goal_proposal']=stated
                     diagnostics={}
                     created=await create_goal_from_agent_dialogue(db,session_id=self.session_id,user_id=self.user_id,data=data,
                         completed_steps=[],assistant_message_id=self.assistant_message_id or self.boundary,diagnostics=diagnostics,
                         **({"source_user_message_id": self.boundary} if self.assistant_message_id is not None else {}))
                     if not created:
-                        reason=diagnostics.get('goal_creation',{}).get('reason_code')
+                        refusal=diagnostics.get('goal_creation',{})
+                        reason=refusal.get('reason_code')
                         if reason in {'secondary_only','selection_not_core'}:
                             return {'status':'saved_activity_context','core_unchanged':True}
-                        raise ToolRejected(reason or 'goal_creation_not_applied')
+                        raise ToolRejected(reason or 'goal_creation_not_applied',
+                            **({'explanation':refusal['message']} if refusal.get('message') else {}))
                     _,state=await runtime_for(db,self.session_id)
                     data.pop('core_goal_choice',None)
                     if diagnostics.get('goal_creation',{}).get('status')=='created':

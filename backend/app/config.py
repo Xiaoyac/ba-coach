@@ -34,6 +34,10 @@ class Settings(BaseSettings):
     # Native background tool arguments may include a complete sourced plan;
     # leave room for channels with mandatory low-effort reasoning as well.
     pa_card_background_max_tokens: int = Field(default=4096, ge=256, le=16384)
+    # Model for the background card save only; replies and routing keep theirs.
+    # On 15 stored requests (2026-12-22) Flash filled goal_proposal correctly
+    # 7 of 10 times, K3.1 Pro 0 of 9. Empty means the router model.
+    pa_card_background_model: str | None = "deepseek-v4-1-flash-261214"
     # Explicit rollout switch. Catalog performs two grounded router-model
     # decisions and is only constructed when explicitly selected.
     knowledge_retrieval_mode: Literal["p0", "enhanced", "catalog"] = "p0"
@@ -338,7 +342,7 @@ class Settings(BaseSettings):
 
     @field_validator("knowledge_hybrid_mediator_model", "reply_lead_model", "risk_gate_model",
                      "knowledge_rerank_model", "deepseek_model", "deepseek_router_model",
-                     mode="before")
+                     "pa_card_background_model", mode="before")
     @classmethod
     def _dated_flash(cls, v: object) -> object:
         # Deployed env files may name the undated or 1017 Flash; request 1214.
