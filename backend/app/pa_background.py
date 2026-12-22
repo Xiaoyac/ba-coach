@@ -18,12 +18,15 @@ FOREGROUND_POLICY = """本轮你只负责自然回应用户，PA 卡片的查询
 
 
 def background_provider(context):
-    """A separate wrapper, pinned to the configured background/router model."""
+    """A separate wrapper, pinned to the card-save model (else the router model)."""
     provider = context.router_provider.with_thinking(False)
     if not provider.supports_native_tools:
         raise ProviderError('The configured background model does not support PA tools')
     settings = context.settings
     provider.model = getattr(settings, provider.name + '_router_model', provider.model)
+    if provider.name == 'deepseek':
+        # The setting names a model on this provider's endpoint only.
+        provider.model = getattr(settings, 'pa_card_background_model', None) or provider.model
     provider.tool_timeout_seconds = settings.background_model_timeout_seconds
     provider.tool_max_tokens = settings.pa_card_background_max_tokens
     return provider

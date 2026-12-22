@@ -217,6 +217,38 @@ def _form_rating(messages):
     return None
 
 
+def form_goal_proposal(raw, messages, activity, *, opened_message_id):
+    """The core choice stated by the user's latest submitted core card, or None.
+
+    Submitting the core card with an activity is the user's own choice of that
+    activity, so a goal_proposal the model left out or misfilled is read from
+    that form. None keeps the model's proposal: it already checks out, it says
+    the choice is unclear, withdrawn, secondary or a trial, or the form names
+    another activity (the user has moved on since). A form older than the open
+    card belongs to an earlier goal. The result only starts an editable draft
+    and goes through proposal_evidence like any other proposal.
+    """
+    from .goal_card_workspace import LABELS
+    raw = raw if isinstance(raw, dict) else {}
+    if (raw.get("selection_status") in {"ambiguous", "not_expressed", "retracted"}
+            or raw.get("selection_role") in {"secondary", "trial"} or raw.get("goal_kind") == "secondary"
+            or proposal_evidence(raw, messages, activity)):
+        return None
+    opened = next((m for m in messages if m.id == opened_message_id), None)
+    form = next((m for m in reversed(messages)
+                 if m.role == "user" and _FORM_OPENING.match(m.content or "")), None)
+    if (opened is None or form is None or form.position < opened.position
+            or not form.content.startswith("我填写了核心")):
+        return None
+    line = re.search(rf"^{re.escape(LABELS['activity_content'])}：(.+)$", form.content, re.M)
+    stated, name = text(line.group(1), 255) if line else None, text(activity, 255)
+    if not stated or not name or (stated not in name and name not in stated):
+        return None
+    return {**{key: raw[key] for key in ("long_term_direction", "direction_quote") if key in raw},
+        "selection_status": "selected", "selection_role": "core", "goal_kind": "primary",
+        "selection_message_id": form.id, "selection_quote": line.group(0).strip(), "activity_quote": stated}
+
+
 def difficulty_values(data, messages, *, existing=None):
     """Persist only user-scored numbers with a real, role-correct source.
 
