@@ -1,4 +1,4 @@
-"""The second model slot: DeepSeek 4.1 Flash 1017 with thinking always off.
+"""The second model slot: DeepSeek 4.1 Flash 1214 with thinking always off.
 
 The slot keeps the stored preference key ``doubao`` so existing account rows
 and their CHECK constraint stay valid. It rides the DeepSeek (Ark Coding)

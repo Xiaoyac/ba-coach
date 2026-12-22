@@ -278,8 +278,9 @@ export default function GoalFormulationPanel({sessionId, accountKey, module, bus
   const lock = busy || loading || saving;
   // Module changes only hide the editor. Keep this component mounted so an
   // unsent draft remains available in the viewer and when returning to M2.
+  // A paused card stays in the bar too, so its 继续完善 button can be reached.
   const showInline = !loading && enabled && isM2 && card
-    && ["formulating", "discussing", "ready"].includes(card.phase);
+    && ["formulating", "discussing", "ready", "paused"].includes(card.phase);
   const viewer = viewOpen ? <GoalCardViewer card={card} phaseLabel={phaseLabel}
     draft={card && dirty ? fieldsOf(draft, card.kind) : undefined} error={error || readError}
     loading={loading} onClose={onCloseView} onRetry={() => setRetry(value => value + 1)}

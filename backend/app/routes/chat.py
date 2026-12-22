@@ -897,7 +897,10 @@ async def _prepare_chat_stream(
                 )
 
             if final_error and not saw_error:
-                yield _sse("error", {"detail": final_error})
+                # The code lets the page say why (e.g. a save it could not
+                # confirm) without parsing the Chinese detail text.
+                yield _sse("error", {"detail": final_error,
+                                     "code": (final_state.get("telemetry") or {}).get("error_code")})
                 saw_error = True
             elif not final_error and not saw_done:
                 yield _sse(

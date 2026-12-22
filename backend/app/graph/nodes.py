@@ -1073,6 +1073,7 @@ def make_module_node(module_name: str, config: ModuleConfig):
                 update.update(final_response=published_prefix, reasoning_content='', reply_held=True,
                     error='暂时无法核实后续回复中的保存结果，相关内容未展示；已有信息无需重新填写。')
                 telemetry['error_code'] = 'uncommitted_workflow_claim'
+                telemetry['reply_held'] = True
             else:
                 if truth_audit['status'] == 'recovered':
                     if lead_text and not published_prefix:

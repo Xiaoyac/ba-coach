@@ -67,6 +67,7 @@ def test_create_conversation_persists_opening_and_seeds_agent_history(
             "reply_to_message_id": None,
             "reply_status": None,
             "reply_resumable": False,
+            "reply_save_unverified": False,
             "role": "assistant",
             "content": OPENING_MESSAGE_TEXT,
             "created_at": opening_created_at,
@@ -106,6 +107,7 @@ def test_create_conversation_persists_opening_and_seeds_agent_history(
         "reply_to_message_id": None,
             "reply_status": None,
             "reply_resumable": False,
+            "reply_save_unverified": False,
     }
     assert len(refreshed["messages"]) == 3
 

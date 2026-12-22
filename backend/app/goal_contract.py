@@ -183,6 +183,40 @@ def _quoted_score(quote):
     return next(iter(found.items())) if len(found) == 1 else None
 
 
+def with_key_aliases(raw, aliases):
+    """Rename alias keys to the names the caller checks; values are untouched.
+
+    Only for keys that mean the same thing (``source_quote`` for ``quote``).
+    The caller still runs its full source check on the renamed values.
+    """
+    if not isinstance(raw, dict):
+        return raw
+    fixed = dict(raw)
+    for alias, key in aliases:
+        if key not in fixed and alias in fixed:
+            fixed[key] = fixed.pop(alias)
+    return fixed
+
+
+SCORE_REFERENCE_ALIASES = (("source_quote", "quote"), ("source_message_id", "message_id"))
+_FORM_OPENING = re.compile(r"^我填写了(?:核心|次要) PA 目标卡草稿")
+
+
+def _form_rating(messages):
+    """The difficulty line of the latest submitted card form: (message, line, score).
+
+    None when the latest form submission has no difficulty line.
+    """
+    from .goal_card_workspace import LABELS
+    line = re.compile(rf"^{re.escape(LABELS['difficulty_rating'])}：(\d{{1,2}})$", re.M)
+    for message in reversed(messages):
+        if message.role != "user" or not _FORM_OPENING.match(message.content or ""):
+            continue
+        found = line.search(message.content)
+        return (message, found.group(0), int(found.group(1))) if found else None
+    return None
+
+
 def difficulty_values(data, messages, *, existing=None):
     """Persist only user-scored numbers with a real, role-correct source.
 
@@ -192,18 +226,25 @@ def difficulty_values(data, messages, *, existing=None):
     keys = ("difficulty_rating", "difficulty_original", "difficulty_evidence")
     if not any(key in data for key in keys):
         return {}
-    raw = data.get("difficulty_evidence")
+    raw = with_key_aliases(data.get("difficulty_evidence"), SCORE_REFERENCE_ALIASES)
     raw = raw if isinstance(raw, dict) else {}
     verified = {}
     values = {"difficulty_rating": None, "difficulty_original": None, "difficulty_evidence": {}}
     positions = {}
     for kind, field in (("rating", "difficulty_rating"), ("original", "difficulty_original")):
         score = data.get(field)
-        reference = raw.get(kind)
+        reference = with_key_aliases(raw.get(kind), SCORE_REFERENCE_ALIASES)
         if kind == "rating" and not isinstance(reference, dict) and isinstance(raw.get("quote"), str):
             # The extractor sometimes flattens the rating's source into the evidence itself.
             reference = {key: raw[key] for key in ("message_id", "quote") if key in raw}
         source = source_reference(reference, messages)
+        if source is None and kind == "rating" and type(score) is int:
+            # A score the user typed into the card form: when the source is
+            # missing or does not check out, the latest submitted form is the
+            # source, but only if it states this same number.
+            form = _form_rating(messages)
+            if form is not None and form[2] == score:
+                source, reference = form[0], {"quote": form[1], "score_text": str(score)}
         if source is None:
             continue
         quote = reference["quote"]

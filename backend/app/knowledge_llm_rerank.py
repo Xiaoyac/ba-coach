@@ -8,7 +8,7 @@ import json
 
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
 
-from .generation_policy import FLASH_MODEL, FLASH_RESPONSE_MODELS
+from .generation_policy import ARK_KIMI_MODELS, FLASH_MODEL, FLASH_RESPONSE_MODELS
 
 MAX_RERANK_CANDIDATES = 20
 
@@ -31,14 +31,12 @@ class Selection(BaseModel):
 class ListwiseReranker:
     def __init__(self, settings, provider=None):
         self.settings = settings
-        models = {
-            "kimi-k3": {"kimi-k3"},
-            FLASH_MODEL: FLASH_RESPONSE_MODELS,
-        }
+        models = {name: ARK_KIMI_MODELS for name in ARK_KIMI_MODELS}
+        models[FLASH_MODEL] = FLASH_RESPONSE_MODELS
         if settings.knowledge_rerank_model not in models:
             raise ValueError("Unsupported listwise reranking model")
         self.accepted_models = models[settings.knowledge_rerank_model]
-        self.is_k3 = settings.knowledge_rerank_model == "kimi-k3"
+        self.is_k3 = settings.knowledge_rerank_model in ARK_KIMI_MODELS
         if settings.knowledge_rerank_min_score is not None:
             raise ValueError("LLM ordinal ranking cannot use cross-encoder score cutoffs")
         if provider is None:

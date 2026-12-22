@@ -377,7 +377,7 @@ async def with_natural_lead(events, *, provider, user_input, generation_id,
             fast.cancel()
         result = {"text": "", "status": "skipped", "reason_code": "main_ready_before_lead",
                   "displayed": False, "thinking_enabled": False, "usage": {}, "request_id": None,
-                  "model": getattr(settings, "reply_lead_model", None) or "deepseek-v4-1-flash-261017"}
+                  "model": getattr(settings, "reply_lead_model", None) or "deepseek-v4-1-flash-261214"}
         metrics.update(result)
         handoff.set_result(result)
         return result

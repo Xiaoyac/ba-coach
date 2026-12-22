@@ -66,7 +66,11 @@ export function chatRequestError(status: number): string {
   return "本次请求暂时失败，原文已保留，可核对记录后重新尝试。";
 }
 
-export function safeGenerationError(detail: unknown): string {
+/** Shown when a reply is held because it claimed a save the database did not show. */
+export const SAVE_UNVERIFIED_NOTICE = "内容暂未保存成功，请换种说法再试。";
+
+export function safeGenerationError(detail: unknown, code?: unknown): string {
+  if (code === "uncommitted_workflow_claim") return SAVE_UNVERIFIED_NOTICE;
   const value = typeof detail === "string" ? detail : "";
   if (/^reply_length_limit(?:[：:]|$)/.test(value)) return "本次回复因长度限制未完成。请查看已显示内容；不会自动续写或重发。";
   if (/额度|quota|insufficient.*(balance|credit)|余额/i.test(value)) return "模型服务额度不足，暂时无法回复，请联系管理员。";

@@ -121,6 +121,8 @@ async def test_real_sdk_wire_retains_roles_effort_budget_and_request_id(path):
 
 @pytest.mark.parametrize("url,model,expected", [
     (URL, "kimi-k3", True),
+    (URL, "kimi-k3-1-pro-261024", True),
+    (URL, "deepseek-v4-1-flash-261214", True),
     (URL, "deepseek-v4.1-flash", True),
     (URL, "deepseek-v4-1-flash", True),
     (URL, "doubao-seed-2-1-turbo-260628", False),
@@ -135,5 +137,5 @@ def test_tail_system_layout_only_on_verified_ark_coding_models(url, model, expec
 def test_flash_lead_uses_cache_friendly_layout():
     from app.provisional_reply import select_lead_provider
     lead = select_lead_provider(DeepSeekProvider(settings()), settings())
-    assert lead.model == "deepseek-v4-1-flash-261017"
+    assert lead.model == "deepseek-v4-1-flash-261214"
     assert lead.supports_tail_system

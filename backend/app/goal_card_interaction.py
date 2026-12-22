@@ -200,7 +200,11 @@ async def execute_ui_tool(db, conversation, state, user, name, args, *, provider
             schedule_status = args.get('schedule_status')
             if not isinstance(schedule_status, str) or schedule_status not in {'actionable', 'past', 'unclear'}:
                 reject('schedule_review_required_use_existing_sources')
-            schedule_source = args.get('schedule_source')
+            from .goal_contract import with_key_aliases
+            # message_id/quote mean source_message_id/source_quote; source()
+            # below still checks the message, its role, order and the quote.
+            schedule_source = with_key_aliases(args.get('schedule_source'),
+                (('message_id', 'source_message_id'), ('quote', 'source_quote')))
             if schedule_status == 'actionable' or schedule_source is not None:
                 if (not isinstance(schedule_source, dict)
                         or type(schedule_source.get('source_message_id')) is not int):
